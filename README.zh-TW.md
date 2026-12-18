@@ -11,7 +11,12 @@
 - `README.md` — 英文 README
 - `README.zh-TW.md` — 繁體中文 README（本檔）
 - `SKILL.md` — Hermes Agent skill 入口
-- `AGENTS.md` — 給 Codex（OpenAI Codex CLI）與其他 agent 的使用說明
+- `AGENTS.md` — 所有 AI agent 的單一指示來源（Codex、Claude Code、Copilot、Cursor、Gemini CLI…）
+- `CLAUDE.md` — Claude Code adapter（`@AGENTS.md` import）
+- `GEMINI.md` — Gemini CLI adapter（`@./AGENTS.md` import）
+- `.github/copilot-instructions.md` — GitHub Copilot adapter
+- `.cursor/rules/scorecard.mdc` — Cursor rule
+- `.aider.conf.yml` — Aider 設定（`read: AGENTS.md`）
 - `references/scorecard.md` — 完整評分規則、錨點表、公式與來源（繁體中文）
 - `scripts/scorecard.py` — 輸入 JSON → 輸出逐項分數（1 位小數）、各層小計、總分、等級；含 v1.3 GIGO 輸入稽核（stdlib Python，無依賴）
 - `templates/metrics-template.json` — 空白輸入欄位
@@ -96,9 +101,44 @@ codex exec "照 AGENTS.md 的規則，用 scripts/scorecard.py 評分 templates/
 - 也可以把 `AGENTS.md` 的內容貼進你專案或 `~/.codex/AGENTS.md`，並保留 `scripts/scorecard.py` 的相對路徑。
 - Hermes 用 `SKILL.md`；Codex（及其他 agent）用 `AGENTS.md`。
 
+## 其他 AI agent 使用
+
+`AGENTS.md` 是所有 agent 的單一指示來源；現在常見的 coding agent 大多原生就會讀它，其餘的附了小型 adapter 檔：
+
+| Agent | 怎麼載入指示 | 本 repo 附的檔案 |
+|---|---|---|
+| OpenAI Codex | `AGENTS.md`（原生） | `AGENTS.md` |
+| Claude Code | 只有專案沒有 `CLAUDE.md` 時才讀 `AGENTS.md`；附的 `CLAUDE.md` 直接 import 它 | `CLAUDE.md`（`@AGENTS.md`） |
+| GitHub Copilot（coding agent／VS Code） | `AGENTS.md`；VS Code 也會讀 `.github/copilot-instructions.md`（`chat.useAgentsMdFile` 要開） | `.github/copilot-instructions.md` |
+| Cursor | `AGENTS.md` + `.cursor/rules/*.mdc` | `.cursor/rules/scorecard.mdc` |
+| Gemini CLI | `GEMINI.md`（或在 settings 的 `context.fileName` 加入 `AGENTS.md`） | `GEMINI.md`（`@./AGENTS.md`） |
+| Windsurf | `AGENTS.md`（原生）／`.windsurf/rules/*.md` | — |
+| Cline／Roo Code | `AGENTS.md`（原生）／`.clinerules/`、`.roo/rules/` | — |
+| OpenCode | `AGENTS.md`（原生） | — |
+| Antigravity | `AGENTS.md`（原生） | — |
+| Aider | `--read AGENTS.md` | `.aider.conf.yml`（`read: AGENTS.md`） |
+
+一行示範：
+
+```bash
+claude "照 AGENTS.md：用 scripts/scorecard.py 評 templates/metrics-example.json，回報總分、等級、最弱項"
+gemini -p "照 AGENTS.md：用 scripts/scorecard.py 評 templates/metrics-example.json，回報總分、等級、最弱項"
+aider --read AGENTS.md        # 或直接吃 .aider.conf.yml
+```
+
+Copilot、Cursor、Windsurf、Cline、OpenCode、Antigravity：打開 repo 後直接說「照 AGENTS.md 幫我評 templates/metrics-example.json」即可。
+
+熱門度參考（2026-12）：Stack Overflow 2026 開發者調查顯示 Claude Code（66%）與 GitHub Copilot（59%）是最多人在用的 AI coding agent，Cursor、Codex CLI、Gemini CLI、Windsurf、Cline 也常見。
+
 ## 輸入欄位
 
 見 `templates/metrics-template.json`。GIGO 稽核欄位：`costs_included`（必須 true，否則否決）、`roundtrip_cost_pct`（來回成本 %，資訊）、`fill_rule`（next_open / next_close；same_close＝look-ahead 否決）、`lookahead_checked`（必須 true）、`params_frozen`（false＝註記）。重點欄位：`backtest_years`（回測年數，<1 否決）、`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`（v1.0 遺留，v1.1 起不計分）、`trials_k`（試過的策略變體數，算 DSR 用）、`dsr`（Deflated Sharpe Ratio，0–1）、`sqn`（System Quality Number）、`pbo`（回測過擬合機率，0–1）、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`wfe`（Walk-Forward Efficiency，0–1）、`param_sensitivity`（low / medium / high，或填數字：±20% 參數變動的績效變化 %）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`，另有資訊欄 `turnover_pm`、`capacity_usdt`（不計分）。
+
+## v1.4 變更
+
+- 使用說明加入其他常見 AI agent：Claude Code、GitHub Copilot、Cursor、Gemini CLI、Windsurf、Cline／Roo Code、OpenCode、Antigravity、Aider
+- 新增小型 adapter 檔讓它們自動讀到 `AGENTS.md`：`CLAUDE.md`、`GEMINI.md`、`.github/copilot-instructions.md`、`.cursor/rules/scorecard.mdc`、`.aider.conf.yml`
+- 評分、權重、錨點、等級不變
 
 ## v1.3 變更
 
