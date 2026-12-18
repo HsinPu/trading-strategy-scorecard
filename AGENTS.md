@@ -6,3 +6,4 @@ Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/score
 - Use the CLI as the scoring authority. Report missing data or vetoes without a score. Include quality, grade limits, coverage, readiness, weakest items and warnings. No trading instructions or profit promises.
 - Keep the runtime standard-library only. Separate input analytics, policy and CLI. Change anchors or weights only for explicit version work. Sync VERSION, model.py, skill metadata, both READMEs, references, adapters and examples.
 - Run `python -B -X utf8 -m unittest discover -s tests -v` before release. Publish synthetic fixtures only. See [MEMORY.md](MEMORY.md).
+- Keep both READMEs aligned by section. Check commands, CSV headers, profile names, scoring thresholds and link targets in both languages before publishing.

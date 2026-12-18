@@ -2,7 +2,7 @@
 
 English · [繁體中文](README.zh-TW.md)
 
-**v2.0.0** evaluates backtests locally using Python 3.10+ and the standard library. Get a quality score, an evidence coverage score, a capped grade and an execution checklist. No brokerage connection or order submission.
+**v2.0.0** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
 
 ## Quick start
 
@@ -12,44 +12,70 @@ cd trading-strategy-scorecard
 python -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
 
-The synthetic demo scores **60.4/100 (C)** with **75.3/100** evidence coverage and a failed delay check. Copy the [blank template](skill/templates/metrics-template.json) for your data. Leave unknown values null. See the [input contract, formulas and sources](skill/references/scorecard.md) and [skill instructions](skill/SKILL.md).
+The synthetic example scores **60.4/100 (C)** for quality and **75.3/100** for evidence coverage. The delay check failed. Coverage includes completed checks even when they fail. It does not estimate the probability of profit.
 
-## Run a full review
+Copy the [blank template](skill/templates/metrics-template.json) to `settings.json`. Confirm fees and slippage, fill rules, parameter freezing, look-ahead checks and out-of-sample evidence. Leave unknowns as `null`. See the [rules, formulas and sources](skill/references/scorecard.md) and [skill instructions](skill/SKILL.md).
+
+## Run a full review and compare versions
 
 ```sh
 python -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --candidates candidates.csv --folds folds.csv --stress stress.csv --json
 python -X utf8 skill/scripts/scorecard.py baseline.json candidate.json
 ```
 
-Use your confirmed audit fields, profile and validation type in settings.json. The example assumes a zero-return benchmark. Each optional CSV replaces its derived fields. Use a separate input for every strategy. Compare matching periods, capital and costs. For reproducible examples of all inputs see [tests](tests/test_scorecard.py).
+The first command uses a zero-return benchmark. CSV mode requires `--equity` and `--benchmark-pp`. Other CSVs are optional. Calculated values replace their matching JSON fields. Dates use `YYYY-MM-DD`. The [tests](tests/test_scorecard.py) generate examples of all five inputs.
 
-| Input | Columns and units |
-| --- | --- |
-| Equity | date,equity • opening capital then consecutive daily marks |
-| Trades | date,pnl,risk • net cash profit and initial cash risk, optional regime |
-| Candidates | date plus one decimal daily return column per trial, including the target |
-| Folds | train_end,start,end,is_cagr,oos_cagr • chronological windows, decimal annual returns |
-| Stress | kind,variant,net,pf • parameter and cost reruns from your own engine |
+| File | Required columns | Units and order |
+| --- | --- | --- |
+| `equity.csv` | `date,equity` | Opening capital on the preceding day, then daily equity for every calendar day |
+| `trades.csv` | `date,pnl,risk` | Exit date, net cash P&L and initial cash risk. Optional market label `regime` |
+| `candidates.csv` | `date` + one column per trial | Decimal daily returns including the target, aligned with equity returns |
+| `folds.csv` | `train_end,start,end,is_cagr,oos_cagr` | Chronological non-overlapping test windows and decimal annualized returns |
+| `stress.csv` | `kind,variant,net,pf` | Parameter and cost reruns from the original engine, net cash P&L and profit factor |
 
-The JSON report includes rolling 3/6/12/24-month results, concentration, three block lengths for bootstrap risk, DSR, four CSCV partitions for PBO, and WFE when the relevant inputs are available. Set a fixed maintenance amount with `--maintenance` if appropriate. Daily marks cannot establish intraday drawdown. Closed trades alone cannot reproduce new fills.
+With the relevant inputs, JSON output includes rolling 3/6/12/24-month results, profit concentration, bootstrap results for 1/5/10-trade blocks, DSR, PBO across four CSCV partitions and WFE. With `--trades`, use `--maintenance` for a fixed maintenance amount above zero and below opening capital. Daily marks miss intraday drawdowns. Closed trades alone cannot reproduce new fills.
 
-## Scoring and migration
+The second command compares one metrics JSON per strategy. Match the period, capital, costs and profile. For a saved JSON report, extract the `metrics` object first.
+
+## Scoring and grade limits
+
+Choose a `profile` for the execution checklist. Options are general (`generic`), stocks (`stocks`), Taiwan index futures (`txf`), spot crypto (`crypto_spot`), perpetual contracts (`crypto_perp`), intraday (`intraday`) and portfolio (`portfolio`).
 
 | Quality layer | Points |
 | --- | ---: |
-| Profitability | 15 |
-| Drawdown and losses | 25 |
-| Risk-adjusted efficiency | 15 |
-| Statistical quality | 15 |
-| Robustness | 20 |
-| Execution evidence | 10 |
+| A · Profitability | 15 |
+| B · Drawdown and losses | 25 |
+| C · Risk-adjusted efficiency | 15 |
+| D · Statistical quality | 15 |
+| E · Robustness | 20 |
+| F · Execution evidence | 10 |
 
-Raw grades start at 93 (A+), 85 (A), 78 (B+), 70 (B), 62 (C+) and 55 (C). Lower totals receive D. Historical selection, missing evidence, high PBO or capital risk can cap the grade. Confidence measures coverage, including completed checks that failed. It is never a probability of profit. The weights are research defaults without cross-market calibration.
+| Raw grade | A+ | A | B+ | B | C+ | C | D |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Minimum score | 93 | 85 | 78 | 70 | 62 | 55 | 0 |
 
-**Breaking changes from v1.6.** Rebuild inputs using the new template. Add profile and validation. Replace categorical Monte Carlo and sensitivity labels with numeric evidence. DSR requires a matching trial count and daily Sharpe array. Missing core risk metrics block scoring. JSON booleans and finite numbers are mandatory where specified. Probability fields use 0–1, percent fields use 0–100 units. Do not directly compare v1 and v2 totals. Exit codes are 0 for scored, 1 for incomplete or vetoed and 2 for invalid input.
+The strictest applicable cap limits the final grade without changing the score. Weights and caps are research defaults without cross-market calibration.
+
+| Maximum grade | Any one condition triggers the cap |
+| --- | --- |
+| B+ | Historical validation only, missing DSR or missing PBO |
+| B | Parameters not frozen, fewer than 100 trades or PBO ≥ 50% |
+| C | Failed capital check or simulated ruin rate ≥ 5% |
+
+## Migrating from v1.6
+
+- Rebuild inputs with the new template. Set `profile`, `validation` and the applicable `execution` checks. Replace Monte Carlo and parameter sensitivity labels with numeric evidence. A supplied DSR requires `trials_k` and a matching `trial_sharpes_daily` array.
+- Use JSON booleans and finite numbers. For 18%, enter `0.18` in probability fields and `18` in percentage fields. Missing core risk inputs prevent scoring. Do not compare v1 and v2 totals directly.
+- Exit codes are `0` for scored, `1` for incomplete or vetoed, and `2` for invalid input.
 
 ## Install and test
 
-Copy the entire `skill/` directory as `trading-strategy-scorecard/` in your agent's skills directory (project Codex uses `.agents/skills/`). Include [LICENSE](LICENSE) when redistributing. Repository adapters use [AGENTS.md](AGENTS.md).
+Copy the entire [skill directory](skill) as `trading-strategy-scorecard/` in your agent’s skills directory. For project-local Codex use `.agents/skills/`. Repository adapters follow [AGENTS.md](AGENTS.md). Include the [MIT license](LICENSE) when redistributing.
 
-Run `python -B -X utf8 -m unittest discover -s tests -v` from the repo root. Please report issues with synthetic inputs and the Python version. Never post account data. [MIT](LICENSE). For research only.
+Run the tests from the repository root.
+
+```sh
+python -B -X utf8 -m unittest discover -s tests -v
+```
+
+Report issues with synthetic inputs and the Python version. Never post account data. For research only.

@@ -2,7 +2,7 @@
 
 [English](README.md) · 繁體中文
 
-**v2.0.0** 用 Python 3.10 以上的標準函式庫在本機評估回測，分開呈現策略品質、驗證可信度、評級上限與實盤準備檢查。無須 API 金鑰，不連券商或下單。
+**v2.0.0** 使用 Python 3.10 以上版本及標準函式庫，在本機評估回測。報告分別列出策略品質、驗證可信度、評級上限與實盤準備狀態。無須 API 金鑰，不連接券商或下單。
 
 ## 快速開始
 
@@ -12,7 +12,9 @@ cd trading-strategy-scorecard
 python -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
 
-合成範例品質 60.4 分、C 級，驗證可信度 75.3 分，成交延遲檢查未通過。使用自己的資料時，另存[空白範本](skill/templates/metrics-template.json)，未知留 null。確認手續費與滑價、成交規則、參數凍結、前視偏誤及樣本外證據。詳細欄位、公式、限制與來源見[評分規則](skill/references/scorecard.md)。
+合成範例的策略品質為 **60.4/100（C 級）**，驗證可信度為 **75.3/100**。成交延遲檢查未通過。可信度衡量證據覆蓋程度，已完成但未通過的檢查也算在內，不能用來估計獲利機率。
+
+將[空白範本](skill/templates/metrics-template.json)另存為 `settings.json`。確認手續費與滑價、成交規則、參數是否凍結、前視偏誤檢查與樣本外證據。未知值保留 `null`。詳見[評分規則、公式與來源](skill/references/scorecard.md)及[技能使用說明](skill/SKILL.md)。
 
 ## 完整評測與版本比較
 
@@ -21,14 +23,59 @@ python -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --be
 python -X utf8 skill/scripts/scorecard.py baseline.json candidate.json
 ```
 
-範例基準為零息現金。依手上證據選用每日權益、逐筆交易、候選日報酬、逐窗前推及壓力重撮 CSV。支援 3／6／12／24 月滾動統計、移除最大獲利期間、三種連續抽樣長度、DSR、四種 PBO 分段與 WFE。成交成本與參數變更須由原引擎重撮。日終權益無法還原盤中最大回撤。
+第一條指令採用零報酬基準。CSV 模式必須提供 `--equity` 和 `--benchmark-pp`，其他 CSV 可依需求選用。計算結果會覆蓋 JSON 中的對應欄位。日期採 `YYYY-MM-DD`。[測試程式](tests/test_scorecard.py)會產生五種輸入範例。
 
-## 版本與評級
+| 檔案 | 必填欄位 | 單位與順序 |
+| --- | --- | --- |
+| `equity.csv` | `date,equity` | 首列為開始前一天的本金，其後逐曆日列出日終權益 |
+| `trades.csv` | `date,pnl,risk` | 平倉日、費後損益金額、初始風險金額。可加上市況欄位 `regime` |
+| `candidates.csv` | `date` 加每個試驗各一欄 | 含目標策略的每日報酬率，以小數表示，日期須與權益報酬對齊 |
+| `folds.csv` | `train_end,start,end,is_cagr,oos_cagr` | 測試窗依時間排列且不重疊，樣本內外年化報酬率以小數表示 |
+| `stress.csv` | `kind,variant,net,pf` | 原回測引擎重撮參數及成本變化後的淨利金額與獲利因子 |
 
-v2 六層配分依序為獲利 15、風控 25、風險調整效率 15、統計品質 15、穩健性 20、執行 10。支援通用、股票、台指期、加密現貨、永續合約、當沖及組合。驗證可信度反映證據覆蓋度，失敗的實測也算已測。權重與上限屬研究預設，尚無跨市場外部校準。
+資料齊全時，JSON 報告包含 3／6／12／24 個月滾動績效、獲利集中度、每組 1／5／10 筆的重抽樣結果、DSR、四種 CSCV 分段下的 PBO 及 WFE。提供 `--trades` 時，可用 `--maintenance` 設定固定維持保證金，金額須大於零且低於期初本金。日終權益無法還原盤中回撤，僅靠已平倉交易也無法重現新成交。
 
-從 v1.6 升級須重新填表。加入 profile、validation、execution，以數值替代舊 Monte Carlo 和參數敏感度文字。DSR 須附試驗數與每日 Sharpe 陣列。風控必填欄位缺漏不給分。新舊分數不可直接比較。
+第二條指令比較不同策略版本，每份指標 JSON 對應一個版本。請使用相同期間、本金、成本與模式。若使用已儲存的 JSON 報告，先取出其中的 `metrics` 物件。
+
+## 配分與評級上限
+
+用 `profile` 選擇執行檢查模式。可選通用（`generic`）、股票（`stocks`）、台指期（`txf`）、加密現貨（`crypto_spot`）、永續合約（`crypto_perp`）、當沖（`intraday`）或投資組合（`portfolio`）。
+
+| 策略品質構面 | 配分 |
+| --- | ---: |
+| A · 獲利能力 | 15 |
+| B · 回撤與虧損控制 | 25 |
+| C · 風險調整效率 | 15 |
+| D · 統計品質 | 15 |
+| E · 穩健性 | 20 |
+| F · 實際交易驗證 | 10 |
+
+| 原始等級 | A+ | A | B+ | B | C+ | C | D |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 最低分數 | 93 | 85 | 78 | 70 | 62 | 55 | 0 |
+
+多項條件同時成立時，最嚴格的上限決定最終評級，原始分數不變。權重與上限為研究預設值，尚未經跨市場校準。
+
+| 最高評級 | 任一條件成立即適用 |
+| --- | --- |
+| B+ | 僅有歷史前推、缺少 DSR 或缺少 PBO |
+| B | 參數未凍結、交易少於 100 筆或 PBO ≥ 50% |
+| C | 資金檢查未通過或模擬破產率 ≥ 5% |
+
+## 從 v1.6 升級
+
+- 用新範本重建輸入。設定 `profile`、`validation` 和適用的 `execution` 檢查項目。蒙地卡羅與參數敏感度改填數值。若提供 DSR，須附上 `trials_k` 和長度相符的 `trial_sharpes_daily` 陣列。
+- 使用 JSON 布林值與有限數值。以 18% 為例，機率欄位填 `0.18`，百分比欄位填 `18`。缺少核心風控資料時無法評分。請勿直接比較 v1 與 v2 的總分。
+- 退出碼 `0` 表示已評分，`1` 表示資料不完整或遭否決，`2` 表示輸入無效。
 
 ## 安裝與測試
 
-將完整 [skill](skill) 複製為技能目錄中的 trading-strategy-scorecard，專案 Codex 放在 `.agents/skills/`。重新散布時附上 [MIT 授權](LICENSE)。在倉庫根目錄執行 `python -B -X utf8 -m unittest discover -s tests -v`。回報問題請附 Python 版本和合成資料，勿上傳帳戶明細。僅供研究，非投資建議。
+將完整的[技能目錄](skill)複製到代理程式的技能資料夾，命名為 `trading-strategy-scorecard/`。專案內的 Codex 使用 `.agents/skills/`。各代理程式的介接設定遵循 [AGENTS.md](AGENTS.md)。重新散布時請附上 [MIT 授權](LICENSE)。
+
+請在倉庫根目錄執行測試。
+
+```sh
+python -B -X utf8 -m unittest discover -s tests -v
+```
+
+回報問題時請附上合成資料與 Python 版本，切勿公開帳戶資料。僅供研究使用。
