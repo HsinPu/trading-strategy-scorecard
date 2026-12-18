@@ -1,8 +1,8 @@
-"""Trading Strategy Scorecard v2.0.0. Pure scoring functions."""
+"""Trading Strategy Scorecard v2.0.1. Pure scoring functions."""
 import math
 from anchors import ANCHORS, _interp
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 LAYER_MAX = dict(A=15, B=25, C=15, D=15, E=20, F=10)
 PROFILES = {
     "generic": "capital,gap,delay,liquidity,data_gap,native,paper",
