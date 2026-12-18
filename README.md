@@ -2,7 +2,7 @@
 
 English · [繁體中文](README.zh-TW.md)
 
-**v2.0.2** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
+**v2.1.1** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
 
 ## Quick start
 
@@ -15,6 +15,20 @@ python -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 The synthetic example scores **60.4/100 (C)** for quality and **75.3/100** for evidence coverage. The delay check failed. Coverage includes completed checks even when they fail. It does not estimate the probability of profit.
 
 Copy the [blank template](skill/templates/metrics-template.json) to `settings.json`. Confirm fees and slippage, fill rules, parameter freezing, look-ahead checks and out-of-sample evidence. Leave unknowns as `null`. See the [rules, formulas and sources](skill/references/scorecard.md) and [skill instructions](skill/SKILL.md).
+
+## Final assessment
+
+Each scored strategy ends with its **overall score out of 100**, strategy quality grade (final and raw), evidence coverage out of 100, execution points out of 10, checks passed out of seven, blockers and a live trading assessment. The overall score sums layers A–F. Execution already counts in F. Coverage stays separate. v2.1.1 keeps the v2.0 weights and grade limits.
+
+| `summary.live_decision` | When it applies | Next step |
+| --- | --- | --- |
+| `not_ready` | Audit veto or any failed execution check, even with a high score | Resolve the failures and retest before considering live use |
+| `insufficient_evidence` | Invalid or incomplete input, or a scored run with missing evidence, warnings, a grade cap or no forward validation | Defer live use and address the outstanding issues |
+| `manual_review` | Forward validation with all checks complete and no unresolved issues | Review quality, risk and operating constraints manually. The tool never authorizes trading |
+
+For the example above, the final assessment is **60.4/100 · C · coverage 75.3/100 · execution 6/10 (4/7 passed) · not ready**. The delay check failed. Native platform reconciliation and paper trading evidence are missing.
+
+Text reports close with this assessment for each strategy. JSON adds `summary` and retains the original fields. Check `failed`, `missing`, `caps` and `notes` for details. Invalid, incomplete and vetoed inputs receive no numeric score. Exit code 0 only means scoring succeeded.
 
 ## Run a full review and compare versions
 
