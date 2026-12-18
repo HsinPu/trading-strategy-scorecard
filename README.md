@@ -68,6 +68,18 @@ Windows 對應路徑：`%LOCALAPPDATA%\hermes\skills\trading\trading-strategy-sc
 
 之後直接說「用 trading-strategy-scorecard 評這份回測」即可。
 
+## 給 Codex（OpenAI Codex CLI）使用
+
+- Repo 根目錄附 `AGENTS.md`——Codex CLI 進入此 repo 會自動讀取；直接叫它評分即可。
+- 一行示範（在 repo 目錄執行）：
+
+```bash
+codex exec "照 AGENTS.md 的規則，用 scripts/scorecard.py 評分 templates/metrics-example.json，回報總分、等級、最弱項"
+```
+
+- 也可以把 `AGENTS.md` 的內容貼進你專案或 `~/.codex/AGENTS.md`，並保留 `scripts/scorecard.py` 的相對路徑。
+- Hermes 用 `SKILL.md`；Codex（及其他 agent）用 `AGENTS.md`。
+
 ## 輸入欄位
 
 見 `templates/metrics-template.json`。重點欄位：`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`param_sensitivity`（low / medium / high）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`。
