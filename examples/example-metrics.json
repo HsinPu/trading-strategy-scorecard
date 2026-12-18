@@ -1,5 +1,5 @@
 {
-  "name": "4H breakout demo v1.3 (60.4 pts, grade C)",
+  "name": "Synthetic breakout",
   "backtest_years": 3.0,
   "trials_k": 12,
   "costs_included": true,
@@ -26,12 +26,41 @@
   "has_oos": true,
   "walk_forward_positive_ratio": 0.67,
   "wfe": 0.55,
-  "param_sensitivity": "low",
+  "param_sensitivity": 14,
   "cost_stress": "2x",
   "regimes": "all",
-  "monte_carlo": "weak",
   "rules_clear": true,
   "known_bias": false,
   "turnover_pm": 2,
-  "capacity_usdt": 5000
+  "capacity_usdt": 5000,
+  "profile": "generic",
+  "validation": "historical",
+  "mc_dd95_pct": 36,
+  "mc_dd99_pct": 48,
+  "mc_loss_rate": 0.012,
+  "mc_ruin_rate": 0,
+  "mc_margin_rate": null,
+  "execution": {
+    "capital": true,
+    "gap": true,
+    "delay": false,
+    "liquidity": true,
+    "data_gap": true,
+    "native": null,
+    "paper": null
+  },
+  "trial_sharpes_daily": [
+    0.01,
+    -0.03,
+    0.06,
+    0.01,
+    0.02,
+    -0.02,
+    0.03,
+    0.01,
+    0.011,
+    0.02,
+    0.025,
+    0.004
+  ]
 }
