@@ -1,7 +1,7 @@
 ---
 name: trading-strategy-scorecard
 description: Score any trading strategy 0-100 with veto gates.
-version: 1.3.0
+version: 1.4.0
 author: HsinPu, Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -11,9 +11,9 @@ metadata:
     related_skills: []
 ---
 
-# Trading Strategy Scorecard (v1.3)
+# Trading Strategy Scorecard (v1.4)
 
-把任何交易策略或回測報告變成可比較的 0-100 分：先過 7 條否決條款＋GIGO 誠實性檢查，再算五層加權分數（A 獲利 18／B 風控 24／C 風險效率 18／D 統計品質 20／E 穩健性 20），最後給 A+ 到 D 等級。v1.2 起為連續評分（錨點線性內插、1 位小數）＋子等級；v1.3 加入輸入誠實性檢查（GIGO gate）與算術一致性檢查。只做評比，不下單，不是投資建議。
+把任何交易策略或回測報告變成可比較的 0-100 分：先過 7 條否決條款＋GIGO 誠實性檢查，再算五層加權分數（A 獲利 18／B 風控 24／C 風險效率 18／D 統計品質 20／E 穩健性 20），最後給 A+ 到 D 等級。v1.2 起為連續評分（錨點線性內插、1 位小數）＋子等級；v1.3 加入輸入誠實性檢查（GIGO gate）與算術一致性檢查；v1.4 補上其他 AI agent 的 adapter（CLAUDE.md／GEMINI.md／Copilot／Cursor／Aider）與使用說明。只做評比，不下單，不是投資建議。
 
 ## When to Use
 
