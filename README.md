@@ -2,7 +2,7 @@ English | [繁體中文](README.zh-TW.md)
 
 # Trading Strategy Scorecard
 
-**A universal 0–100 evaluation rubric for trading strategies: 7 veto gates + a five-layer scoring system (v1.1).** Any strategy — trend-following, grid, arbitrage, AI, buy-and-hold — can be scored, ranked and graded on the same sheet.
+**A universal 0–100 evaluation rubric for trading strategies: 7 veto gates + a five-layer scoring system (v1.2).** Any strategy — trend-following, grid, arbitrage, AI, buy-and-hold — can be scored, ranked and graded on the same sheet. v1.2 scores numeric items continuously (piecewise-linear interpolation between anchor points, 1 decimal) and adds sub-grades (A+ … D).
 
 This repo doubles as a [Hermes Agent](https://github.com/NousResearch/hermes-agent) skill: `SKILL.md` lives at the root — clone it into your skills directory and it works.
 
@@ -12,14 +12,14 @@ This repo doubles as a [Hermes Agent](https://github.com/NousResearch/hermes-age
 - `README.zh-TW.md` — Traditional Chinese README
 - `SKILL.md` — Hermes Agent skill entry point
 - `AGENTS.md` — usage instructions for Codex (OpenAI Codex CLI) and other agents
-- `references/scorecard.md` — full scoring rules, thresholds, formulas and sources (written in Traditional Chinese)
-- `scripts/scorecard.py` — JSON in → per-item scores, layer subtotals, total and grade out (stdlib Python, no dependencies)
+- `references/scorecard.md` — full scoring rules, anchor tables, formulas and sources (written in Traditional Chinese)
+- `scripts/scorecard.py` — JSON in → per-item scores (1-decimal), layer subtotals, total and grade out (stdlib Python, no dependencies)
 - `templates/metrics-template.json` — blank input fields
-- `templates/metrics-example.json` — worked example (65 pts, grade C)
+- `templates/metrics-example.json` — worked example (60.4 pts, grade C)
 - `examples/example-metrics.json` — copy of the example
 - `LICENSE` — MIT
 
-## Scoring architecture (v1.1, 0–100)
+## Scoring architecture (v1.2, 0–100)
 
 | Layer | Max | Contents |
 |---|---|---|
@@ -29,15 +29,18 @@ This repo doubles as a [Hermes Agent](https://github.com/NousResearch/hermes-age
 | D Statistical quality | 20 | Trade count 5, Deflated Sharpe Ratio 5, SQN 4, outlier dependence 4, PBO 2 |
 | E Robustness | 20 | Out-of-sample 5, Walk-Forward Efficiency 3, parameter sensitivity 4, cost stress 3, regimes 3, Monte Carlo 2 |
 
-Full thresholds for every item → [`references/scorecard.md`](references/scorecard.md) (Chinese).
+Numeric items are scored by linear interpolation between anchor points (clamped to 0 and the item's max, rounded to 1 decimal); categorical items use fixed levels. Full anchor tables → [`references/scorecard.md`](references/scorecard.md) (Chinese).
 
 ### Grades
 
 | Total | Grade | Meaning |
 |---|---|---|
-| 85–100 | A | Live-tradeable with real money (small size to start) |
-| 70–84 | B | Live-tradeable; halve position size and watch |
-| 55–69 | C | Paper trading only |
+| 93–100 | A+ | Live-tradeable with real money (small size to start) |
+| 85–92.9 | A | Live-tradeable with real money (small size to start) |
+| 78–84.9 | B+ | Live-tradeable; halve position size and watch |
+| 70–77.9 | B | Live-tradeable; halve position size and watch |
+| 62–69.9 | C+ | Paper trading only |
+| 55–61.9 | C | Paper trading only |
 | <55 | D | Reject |
 
 ### Veto gates (any trigger → not scored)
@@ -59,15 +62,15 @@ python scripts/scorecard.py templates/metrics-example.json
 Output:
 
 ```
-Strategy: 4H breakout demo v1.1 (65 pts, grade C)
+Strategy: 4H breakout demo v1.2 (60.4 pts, grade C)
 ...
 ---
-A layer: 11/18
-B layer: 13/24
-C layer: 12/18
-D layer: 12/20
-E layer: 17/20
-Total: 65/100  Grade: C
+A layer: 9.5/18
+B layer: 14.4/24
+C layer: 9.9/18
+D layer: 11.7/20
+E layer: 14.9/20
+Total: 60.4/100  Grade: C
 ```
 
 ### As a Hermes Agent skill
@@ -94,12 +97,20 @@ codex exec "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-exam
 
 ## Input fields
 
-See `templates/metrics-template.json`. Key fields: `backtest_years` (backtest length in years; <1 = veto), `excess_return_pp` (excess annualized return, percentage points), `expectancy_r` (expectancy per trade, in R), `profit_factor`, `max_drawdown_pct`, `drawdown_duration_months`, `worst_month_pct`, `max_losing_streak`, `sharpe`, `sortino`, `calmar`, `trades`, `t_stat` (legacy; not scored in v1.1), `trials_k` (number of strategy variants tried — used for DSR), `dsr` (Deflated Sharpe Ratio, 0–1), `sqn` (System Quality Number), `pbo` (Probability of Backtest Overfitting, 0–1), `robust_without_top3` (yes / partial / no), `has_oos`, `walk_forward_positive_ratio` (0–1), `wfe` (Walk-Forward Efficiency, 0–1), `param_sensitivity` (low / medium / high), `cost_stress` (2x / 1.5x / none), `regimes` (all / some / none), `monte_carlo` (pass / weak / none), `rules_clear`, `known_bias`, plus informational `turnover_pm` and `capacity_usdt` (not scored).
+See `templates/metrics-template.json`. Key fields: `backtest_years` (backtest length in years; <1 = veto), `excess_return_pp` (excess annualized return, percentage points), `expectancy_r` (expectancy per trade, in R), `profit_factor`, `max_drawdown_pct`, `drawdown_duration_months`, `worst_month_pct`, `max_losing_streak`, `sharpe`, `sortino`, `calmar`, `trades`, `t_stat` (legacy; not scored since v1.1), `trials_k` (number of strategy variants tried — used for DSR), `dsr` (Deflated Sharpe Ratio, 0–1), `sqn` (System Quality Number), `pbo` (Probability of Backtest Overfitting, 0–1), `robust_without_top3` (yes / partial / no), `has_oos`, `walk_forward_positive_ratio` (0–1), `wfe` (Walk-Forward Efficiency, 0–1), `param_sensitivity` (low / medium / high — or a number: % performance change under a ±20% parameter shift), `cost_stress` (2x / 1.5x / none), `regimes` (all / some / none), `monte_carlo` (pass / weak / none), `rules_clear`, `known_bias`, plus informational `turnover_pm` and `capacity_usdt` (not scored).
+
+## What changed in v1.2
+
+- Numeric items now use continuous piecewise-linear interpolation between anchor points (1-decimal scores) instead of integer bands.
+- Sub-grades added: A+ / A / B+ / B / C+ / C / D (cutoffs 93 / 85 / 78 / 70 / 62 / 55).
+- `param_sensitivity` now also accepts a number: % performance change under a ±20% parameter shift (0→4, 10→4, 30→2, 60→0).
+- Anchors were calibrated to the midpoints of the v1.1 bands, so the same example now scores 60.4 (v1.1: 65). Do not compare scores across versions.
+- Fields, veto gates and layer weights (18/24/18/20/20) unchanged.
 
 ## What changed in v1.1
 
 - Weights rebalanced: A 20→18, B 25→24, C 20→18, D 15→20 (E unchanged at 20).
-- D2: the t-statistic proxy was replaced by the **Deflated Sharpe Ratio** (DSR ≥ 0.95 earns 5 pts; requires `trials_k`).
+- D2: the t-statistic proxy was replaced by the **Deflated Sharpe Ratio** (DSR; requires `trials_k`).
 - New scored items: **SQN** (4 pts), **PBO** (2 pts), **WFE** (3 pts).
 - New fields: `backtest_years`, `trials_k`, `dsr`, `sqn`, `pbo`, `wfe`; informational `turnover_pm`, `capacity_usdt`.
 - New veto gate: `backtest_years` < 1.
@@ -125,7 +136,7 @@ Metric definitions and common thresholds are taken from public sources:
 - ml4trading — [Deflated Sharpe Ratio](https://www.ml4trading.io/docs/diagnostic/methods/deflated-sharpe-ratio/)
 - Investopedia — [What's a Good Sharpe Ratio](https://www.investopedia.com/ask/answers/010815/what-good-sharpe-ratio.asp)
 
-Weights, score bands, veto gates and grade lines are original to this project (v1.1) and are not copied from any single source.
+Weights, anchor tables, score bands, veto gates and grade lines are original to this project (v1.2) and are not copied from any single source.
 
 ## Disclaimer
 
