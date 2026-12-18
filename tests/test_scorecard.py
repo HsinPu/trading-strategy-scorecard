@@ -10,7 +10,7 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1] / "skill"
 sys.path.insert(0, str(SKILL / "scripts"))
-from scorecard import score
+from scorecard import render, score
 from model import LAYER_MAX, POINTS, PROFILES
 from analytics import cscv, simulate, walk, stress
 
@@ -34,6 +34,72 @@ class ScoreTests(unittest.TestCase):
         with p.open("w",newline="") as f:
             csv.writer(f).writerows(rows)
         return p
+
+    def test_final_summary(self):
+        r = self.run_cli(self.sample)
+        summary = r["summary"]
+        self.assertEqual(summary["overall_score"], round(sum(r["layers"].values()), 1))
+        self.assertEqual(summary["max_score"], 100)
+        self.assertEqual(summary["quality_grade"], "C")
+        self.assertEqual(summary["confidence"], 75.3)
+        self.assertEqual(summary["live_decision"], "not_ready")
+        self.assertEqual(summary["execution"], dict(
+            score=6, max_score=10, passed=["capital", "gap", "liquidity", "data_gap"],
+            failed=["delay"], missing=["native", "paper"]))
+        proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "scripts/scorecard.py",
+                               str(self.sample), str(self.sample)], cwd=SKILL,
+                              capture_output=True, encoding="utf-8", check=True)
+        self.assertEqual(proc.stdout.count("整體得分  60.4/100"), 2)
+        self.assertEqual(proc.stdout.count("能否實盤"), 2)
+        tail = proc.stdout.split("整體評估")[-1]
+        for text in ("策略品質  C 級", "驗證可信度  75.3/100", "交易執行  6.0/10",
+                     "通過 4/7 項", "成交延遲", "原生平台對帳、模擬交易"):
+            self.assertIn(text, tail)
+        self.assertIn("目前不宜實盤", tail.strip().splitlines()[-1])
+
+    def test_decision_after_reconciliation(self):
+        m = dict(self.m, validation="forward", trades=150, mc_margin_rate=0,
+                 execution=dict.fromkeys(self.m["execution"], True))
+        r = score(m)
+        self.assertEqual(r["summary"]["live_decision"], "manual_review")
+        self.assertIn("人工審查", render(r))
+        for other in (dict(m, validation="untouched"), dict(m, params_frozen=False),
+                      dict(m, execution=dict(m["execution"], native=None)),
+                      dict(m, mc_margin_rate=.01), dict(m, pbo=.50)):
+            outcome = score(other)
+            self.assertEqual(outcome["summary"]["live_decision"], "insufficient_evidence")
+            self.assertIn("暫緩實盤", render(outcome))
+        with self.assertRaises(ValueError):
+            score(m, unreconciled_pnl=float("nan"))
+        mismatch = score(m, unreconciled_pnl=-1)
+        self.assertEqual(mismatch["total"], r["total"])
+        self.assertEqual(mismatch["summary"]["readiness"], "incomplete")
+        self.assertEqual(mismatch["summary"]["live_decision"], "insufficient_evidence")
+        fail = score(dict(m, execution=dict(m["execution"], delay=False)), unreconciled_pnl=1)
+        self.assertEqual(fail["summary"]["live_decision"], "not_ready")
+
+    def test_no_summary_score_for_unscored_inputs(self):
+        for m, decision in (({}, "insufficient_evidence"), (dict(self.m, trades=20), "not_ready")):
+            r = score(m)
+            self.assertEqual(r["summary"]["live_decision"], decision)
+            self.assertNotIn("overall_score", r["summary"])
+            self.assertIn("未評分", render(r))
+            self.assertNotIn("/100", render(r))
+        invalid = self.run_cli(self.sample, "--trades", "x", status=2)
+        self.assertEqual(invalid["summary"], dict(live_decision="insufficient_evidence"))
+
+    def test_check_names_and_counts(self):
+        for profile, keys in PROFILES.items():
+            checks = keys.split(",")
+            for key in checks:
+                with self.subTest(profile=profile, key=key):
+                    r = score(dict(self.m, profile=profile, execution={key: False}))
+                    ex = r["summary"]["execution"]
+                    self.assertEqual(ex["passed"], [])
+                    self.assertEqual(ex["failed"], [key])
+                    self.assertEqual(len(ex["missing"]), 6)
+                    self.assertIn("通過 0/7 項", render(r))
+                    self.assertIn("目前不宜實盤", render(r))
 
     def test_example(self):
         r=self.run_cli(self.sample)
@@ -82,6 +148,13 @@ class ScoreTests(unittest.TestCase):
         r=score(m)
         self.assertEqual((r["raw_grade"],r["grade"]),("A+","B+"))
         forward=score(dict(m,validation="forward"))
+        self.assertEqual(r["summary"]["quality_grade"], "B+")
+        self.assertEqual(r["summary"]["raw_grade"], "A+")
+        self.assertEqual(r["summary"]["live_decision"], "insufficient_evidence")
+        failed = score(dict(m, validation="forward", execution=dict(m["execution"], delay=False)))
+        self.assertEqual(failed["grade"], "A+")
+        self.assertEqual(failed["confidence"], 100)
+        self.assertEqual(failed["summary"]["live_decision"], "not_ready")
         self.assertEqual(forward["confidence"],100)
         self.assertEqual(forward["grade"],"A+")
         self.assertEqual(forward["readiness"],"checks complete")
@@ -166,6 +239,12 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(r['metrics']['regimes'],'all')
         self.assertEqual(r['diagnostics']['equity']['rolling']['12']['windows'],13)
         self.assertEqual(score(r['metrics'])['total'],r['total'])
+        logs[1][1] += 1
+        self.csv("t", logs)
+        mismatch = self.run_cli(*args)
+        self.assertEqual(mismatch["diagnostics"]["unreconciled_pnl"], -1)
+        self.assertIn("Reconcile trade P&L and change in equity.", mismatch["notes"])
+        self.assertEqual(mismatch["summary"]["live_decision"], "insufficient_evidence")
         candidates[1][0]=start
         self.csv("c",candidates)
         self.run_cli(*args,status=2)

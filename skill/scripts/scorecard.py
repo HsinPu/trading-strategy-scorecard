@@ -43,21 +43,62 @@ def evaluate(path, args):
             m.update(walk(args.folds,days))
         if args.stress:
             m.update(stress(args.stress,details["net"]))
-    result=score(m)
-    if result["status"]=="scored" and abs(audit.get("unreconciled_pnl",0))>.01:
-        result["notes"].append("Reconcile trade P&L and change in equity.")
-        if result["readiness"]=="checks complete":
-            result["readiness"]="incomplete"
+    result = score(m, unreconciled_pnl=audit.get("unreconciled_pnl", 0))
     result["version"]=VERSION
-    return dict(**result,metrics=m,diagnostics=audit)
+    summary = result.pop("summary")
+    return dict(**result, metrics=m, diagnostics=audit, summary=summary)
+
+
+CHECK_NAMES = {
+    "capital": "資金", "gap": "跳空", "delay": "成交延遲", "liquidity": "流動性",
+    "data_gap": "行情缺漏", "native": "原生平台對帳", "paper": "模擬交易",
+    "cash_limit": "現金限制", "corporate_actions": "公司行動", "survivorship": "存活偏誤",
+    "margin": "保證金", "overnight_gap": "隔夜跳空", "rollover": "換月",
+    "flash_crash": "閃崩", "exchange_outage": "交易所中斷", "liquidation": "強制平倉",
+    "funding": "資金費率", "session_close": "收盤平倉", "shared_capital": "共用資金",
+    "joint_drawdown": "組合回撤", "correlation": "相關性",
+}
+
+
+def conclusion(r):
+    s = r["summary"]
+    ex = s["execution"]
+    passed = len(ex["passed"])
+    count = passed + len(ex["failed"]) + len(ex["missing"])
+    lines = [
+        "整體評估",
+        f"整體得分  {s['overall_score']:.1f}/{s['max_score']}",
+        f"策略品質  {s['quality_grade']} 級（原始等級 {s['raw_grade']}）",
+        f"驗證可信度  {s['confidence']:.1f}/100（證據覆蓋程度）",
+        f"交易執行  {ex['score']:.1f}/{ex['max_score']}（通過 {passed}/{count} 項）",
+    ]
+    for key, label in (("failed", "未通過"), ("missing", "待補證據")):
+        if ex[key]:
+            lines.append(label + "  " + "、".join(CHECK_NAMES[k] for k in ex[key]))
+    untested = [k for k in r["missing"] if k not in ex["missing"]]
+    if untested:
+        lines.append("缺少指標  " + "、".join(untested))
+    validation = {"historical": "歷史前推", "untouched": "未參與選案的樣本外驗證",
+                  "forward": "前瞻驗證"}[s["validation"]]
+    if s["validation"] != "forward":
+        validation += "，尚缺參數凍結後的前瞻驗證"
+    lines.append("驗證方式  " + validation)
+    decision = s["live_decision"]
+    if decision == "not_ready":
+        lines.append("能否實盤  目前不宜實盤。先修正未通過的執行項目並重測。")
+    elif decision == "insufficient_evidence":
+        lines.append("能否實盤  證據不足，暫緩實盤。請補齊缺項並複核警訊與評級限制。")
+    else:
+        lines.append("能否實盤  檢查已完成，可送人工審查。評分卡不授權實盤交易。")
+    return lines
 
 
 def render(r):
-    if r["status"]!="scored":
-        return r["status"]+" — "+", ".join(r.get("missing") or r.get("veto"))
-    lines = [f"{r['name'] or 'Strategy'}  v{VERSION}  稽核 PASS",
-             f"品質 {r['total']:.1f}/100  {r['grade']}  原始等級 {r['raw_grade']}",
-             f"驗證可信度 {r['confidence']:.1f}/100  實盤準備 {r['readiness']}"]
+    if r["status"] != "scored":
+        reasons = ", ".join(r.get("missing") or r["veto"])
+        verdict = "稽核否決，不宜實盤" if r["status"] == "veto" else "資料不足，暫緩實盤"
+        return f"{r['status']} — {reasons}\n整體得分  未評分\n能否實盤  {verdict}"
+    lines = [f"{r['name'] or 'Strategy'}  v{VERSION}  輸入稽核通過"]
     if "delta_from_first" in r:
         lines.append(f"相對首份 {r['delta_from_first']:+.1f}")
     for layer,points in r["layers"].items():
@@ -66,18 +107,27 @@ def render(r):
             if k.startswith(layer):
                 lines.append(f"  {k} {r['labels'][k]}  {v:.1f}/{POINTS[k]}")
     lines.append(f"最弱層 {r['weakest']}  最低項 {r['weakest_item']}")
-    for field in ("caps","missing","failed","notes"):
-        if r[field]:
-            lines.append(f"{field} — {r[field]}")
-    lines.append("僅供研究，非投資建議。")
+    if r["caps"]:
+        lines.append("評級上限  " + "、".join(f"{k} ({v})" for k, v in r["caps"].items()))
+    for note in r["notes"]:
+        lines.append("警訊  " + note)
+    lines.extend(["僅供研究，非投資建議。", ""])
+    lines.extend(conclusion(r))
     return "\n".join(lines)
+
+
+def invalid_message(message, as_json):
+    if as_json:
+        return json.dumps(dict(status="invalid", error=message,
+                               summary=dict(live_decision="insufficient_evidence")))
+    return f"{message}\n整體得分  未評分\n能否實盤  輸入無效，暫緩實盤"
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         if "--json" in sys.argv:
-            self.exit(2, json.dumps(dict(status="invalid",error=message))+"\n")
-        super().error(message)
+            self.exit(2, invalid_message(message, True) + "\n")
+        super().error(invalid_message(message, False))
 
 
 def main():
@@ -113,7 +163,7 @@ def main():
             print("\n\n".join(map(render,results)))
         return int(any(r["status"]!="scored" for r in results))
     except (ValueError,OSError,ArithmeticError,csv.Error) as exc:
-        print(json.dumps({"status":"invalid","error":str(exc)}) if args.json else str(exc),file=sys.stderr)
+        print(invalid_message(str(exc), args.json), file=sys.stderr)
         return 2
 
 

@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard 2.0.1
+# Trading Strategy Scorecard 2.1.0
 
 ## 資料與稽核
 
@@ -57,3 +57,14 @@ Monte Carlo 使用固定貨幣損益、連續 1／5／10 筆有放回抽樣，�
 原始 A+、A、B+、B、C+、C 門檻依序 93、85、78、70、62、55，以下 D。歷史前推或缺 DSR／PBO 最高 B+，少於 100 筆、未凍結或 PBO ≥0.5 最高 B，資金檢查失敗或抽樣破產率 ≥5% 最高 C。採最低上限，保留原分。
 
 驗證可信度代表證據覆蓋程度，非成功機率。15 個統計與穩健欄位覆蓋占 40，七個執行檢查覆蓋占 20，凍結 10，樣本每 10 筆 1 分上限 10，歷史／未見／前瞻各 5／15／20。失敗也是已測證據。任何執行失敗為 failed，缺項、警訊、評級限制或尚無前瞻為 incomplete。checks complete 僅表示已完成列出的檢查。全部錨點、權重與限制是研究預設，尚無跨市場外部校準。僅供研究，非投資建議。
+
+## 結尾與實盤判斷
+
+每個策略的文字報告以整體評估收尾。JSON 與 Python 的 `score(m)` 提供 `summary`。已評分時，`overall_score` 等於原輸出的 `total`，`max_score` 為 100。`quality_grade` 為套用上限後的策略品質等級，`raw_grade` 為原始等級。`confidence` 單獨列出，已計入 F 的執行分數不再加一次。`execution` 提供 `score`、`max_score` 和 `passed`、`failed`、`missing` 三份清單。通過項目數與加權分數分別顯示。
+
+依下列順序解讀 `live_decision`，稽核結果與執行準備狀態分開處理。
+
+1. 輸入無效或必填缺漏為 `insufficient_evidence`，稽核否決為 `not_ready`。均不給分，不得代填零分。
+2. 已評分但執行檢查有失敗時，`readiness` 為 `failed`，判為 `not_ready`。同時列出其他缺證，先處理失敗項目。
+3. 其餘缺證、警訊、評級限制或缺少前瞻驗證時，`readiness` 為 `incomplete`，判為 `insufficient_evidence`。CSV 逐筆淨利與權益變化差額絕對值超過 0.01 時也會加入警訊。僅重送 `metrics` 無法重建此對帳，保留原始報告並以 CSV 重跑。
+4. 僅在 `checks complete` 時列為 `manual_review`。可交人工審查策略品質與風險，評分卡不核准實盤。

@@ -5,3 +5,5 @@
 - Candidate matrices use aligned decimal daily returns. Repeated trials count toward the DSR search scope. Duplicate paths are removed for CSCV. Rerun stress scenarios in the source engine.
 - Use only synthetic fixtures for public tests. Preserve the MIT notice.
 - The English and Traditional Chinese READMEs cover the same workflow. A passing CLI test alone does not detect missing tables or outdated migration instructions in one language.
+
+- v2.1.0 derives the closing decision after P&L reconciliation. A high grade or full coverage can coexist with a failed execution check. Keep the six-layer total unchanged and test the JSON and text conclusions together.
