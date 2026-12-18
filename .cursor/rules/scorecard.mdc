@@ -1,0 +1,9 @@
+---
+description: Trading Strategy Scorecard usage (single source: AGENTS.md)
+globs:
+alwaysApply: true
+---
+
+Read and follow `AGENTS.md` at the repository root before doing anything in this repo.
+
+Quick reminder: run `python scripts/scorecard.py <metrics.json>`, fill inputs from `templates/metrics-template.json`, report total, grade, layer subtotals, veto status and weakest item. Never assume the GIGO audit fields (`costs_included` / `fill_rule` / `lookahead_checked`) are true — ask the user.
