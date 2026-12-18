@@ -1,9 +1,9 @@
 ---
-description: Trading Strategy Scorecard usage (single source: AGENTS.md)
+description: Trading Strategy Scorecard v2 usage (single source: AGENTS.md)
 globs:
 alwaysApply: true
 ---
 
 Read and follow `AGENTS.md` at the repository root before doing anything in this repo.
 
-Quick reminder: run `python skill/scripts/scorecard.py <metrics.json>`, fill inputs from `skill/templates/metrics-template.json`, report total, grade, layer subtotals, veto status and weakest item. Never assume the GIGO audit fields (`costs_included` / `fill_rule` / `lookahead_checked`) are true — ask the user.
+Quick reminder (v2): the CLI is the scoring authority — `python -X utf8 skill/scripts/scorecard.py <settings.json> --json` (add `--equity/--trades/--candidates/--folds/--stress` CSVs when available; read `skill/references/scorecard.md` for contracts, profiles and columns). Start from `skill/templates/metrics-template.json`; confirm `costs_included`, `fill_rule`, `lookahead_checked`, `has_oos`, `params_frozen`, `rules_clear`, `known_bias` and the profile's execution checks with the user — never assume true. Report quality, raw grade and caps, confidence, readiness, six layers, weakest items, missing/failed checks and warnings. Never size orders or promise profits.
