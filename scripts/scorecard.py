@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Trading Strategy Scorecard v1.2 - universal 0-100 strategy evaluation.
+"""Trading Strategy Scorecard v1.3 - universal 0-100 strategy evaluation.
 
-v1.2: continuous (piecewise-linear) scoring via anchor tables, 1 decimal place,
+v1.3: adds the GIGO / input-integrity gate (costs_included, fill_rule,
+lookahead_checked) plus arithmetic consistency checks.
+v1.2: continuous (piecewise-linear) scoring via anchor tables, 1 decimal,
 and sub-grades (A+/A/B+/B/C+/C/D).
 v1.1: DSR replaced the t-stat proxy; adds SQN, PBO, WFE and trials_k.
 
@@ -99,11 +101,26 @@ def score(m):
         veto.append("規則不清 / 反覆改參數")
     if m.get("known_bias", False) is True:
         veto.append("有未修正的偏誤（look-ahead / survivorship）")
+
+    # --- v1.3 GIGO / input-integrity gate ---
+    if m.get("costs_included") is not True:
+        veto.append("未確認回測已含手續費與滑價（costs_included）→ 退回補做")
+    fr = str(m.get("fill_rule", "")).strip().lower()
+    if fr in ("same_close", "same_bar", "close"):
+        veto.append("成交假設用同根收盤（look-ahead）→ 退回補做")
+    elif fr not in ("next_open", "next_close", "next_bar_open"):
+        veto.append("成交假設未填（fill_rule 應為 next_open 或 next_close）→ 退回補做")
+    if m.get("lookahead_checked") is not True:
+        veto.append("未確認已檢查偷看未來（lookahead_checked）→ 退回補做")
+
     if veto:
         return {"veto": veto}
 
     s = {}
     notes = []
+
+    if m.get("params_frozen") is False:
+        notes.append("params_frozen=false：參數未凍結，注意過擬合")
 
     s["A1 超額年化報酬"] = _r1(_interp(_f(m, "excess_return_pp"), ANCHORS["A1"]))
     s["A2 Expectancy(R)"] = _r1(_interp(_f(m, "expectancy_r"), ANCHORS["A2"]))
@@ -171,6 +188,18 @@ def score(m):
     mc = str(m.get("monte_carlo", "none"))
     s["E6 Monte Carlo"] = {"pass": 2.0, "weak": 1.0, "none": 0.0}.get(mc, 0.0)
 
+    # --- arithmetic consistency checks (warn only) ---
+    yrs = m.get("backtest_years")
+    ts = m.get("t_stat")
+    if yrs and float(yrs) > 0 and ts is not None and sh != 0:
+        exp_t = abs(sh) * float(yrs) ** 0.5
+        if exp_t > 0 and (float(ts) > 2 * exp_t or float(ts) < 0.5 * exp_t):
+            notes.append(f"t_stat 與 Sharpe×√年數 不一致（預期 ≈ {exp_t:.1f}）— 請確認")
+    if _f(m, "sortino") < sh:
+        notes.append("Sortino 小於 Sharpe — 通常 Sortino ≥ Sharpe，請確認數字")
+    if _f(m, "max_drawdown_pct") < abs(_f(m, "worst_month_pct")):
+        notes.append("MaxDD 小於最大單月虧損 — 數字可能不一致")
+
     total = round(sum(s.values()), 1)
     layers = {L: round(sum(v for k, v in s.items() if k.startswith(L)), 1) for L in LAYER_MAX}
     return {"scores": s, "layers": layers, "layer_max": LAYER_MAX,
@@ -196,13 +225,14 @@ def main():
         for v in r["veto"]:
             print("  - " + v)
         return 1
+    print("稽核: PASS（含成本、下一根成交、look-ahead 已檢查）")
     for k, v in r["scores"].items():
         print(f"{k:<18s} {v}")
     print("---")
     for L, mx in r["layer_max"].items():
         print(f"{L} 層: {r['layers'][L]}/{mx}")
     print(f"總分: {r['total']}/100  等級: {r['grade']}")
-    info = {k: m.get(k) for k in ("trials_k", "backtest_years", "turnover_pm", "capacity_usdt")
+    info = {k: m.get(k) for k in ("trials_k", "backtest_years", "roundtrip_cost_pct", "turnover_pm", "capacity_usdt")
             if m.get(k) is not None}
     if info:
         print("資訊:", ", ".join(f"{k}={v}" for k, v in info.items()))
