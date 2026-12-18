@@ -1,5 +1,6 @@
 {
   "name": "Strategy name",
+  "backtest_years": 0.0,
   "excess_return_pp": 0.0,
   "expectancy_r": 0.0,
   "profit_factor": 1.0,
@@ -12,13 +13,20 @@
   "calmar": 0.0,
   "trades": 0,
   "t_stat": 0.0,
+  "trials_k": 1,
+  "dsr": 0.0,
+  "sqn": 0.0,
+  "pbo": 0.5,
   "robust_without_top3": "no",
   "has_oos": false,
   "walk_forward_positive_ratio": 0.0,
+  "wfe": 0.0,
   "param_sensitivity": "high",
   "cost_stress": "none",
   "regimes": "none",
   "monte_carlo": "none",
   "rules_clear": true,
-  "known_bias": false
+  "known_bias": false,
+  "turnover_pm": 0,
+  "capacity_usdt": 0
 }
