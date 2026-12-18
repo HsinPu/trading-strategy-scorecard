@@ -1,4 +1,6 @@
-# AGENTS.md — 給 Codex 的使用說明（v1.3）
+# AGENTS.md — 給 AI agent 的使用說明（v1.4）
+
+> 本檔是 repo 的單一指示來源。Claude Code 用 `CLAUDE.md`（`@AGENTS.md`）、Gemini CLI 用 `GEMINI.md`（`@./AGENTS.md`）、Copilot 用 `.github/copilot-instructions.md`、Cursor 用 `.cursor/rules/scorecard.mdc`、Aider 用 `.aider.conf.yml`，全部指向本檔。
 
 這個 repo 是「通用交易策略評比表」：否決條款 + GIGO 誠實性檢查 + 五層 100 分制（A 獲利 18／B 風控 24／C 風險效率 18／D 統計品質 20／E 穩健性 20）。
 v1.2 起為連續評分版（錨點線性內插、1 位小數、子等級 A+…D）；v1.3 加輸入誠實性檢查（GIGO gate）。
