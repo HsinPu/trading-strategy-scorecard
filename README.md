@@ -8,20 +8,21 @@ This repo doubles as a [Hermes Agent](https://github.com/NousResearch/hermes-age
 
 ## Repository layout
 
+- `skill/` — the actual Hermes Agent skill (copy this folder to install)
+  - `skill/SKILL.md` — skill entry point
+  - `skill/references/scorecard.md` — full scoring rules, anchor tables, formulas and sources (Traditional Chinese)
+  - `skill/scripts/scorecard.py` — JSON in → per-item scores (1-decimal), layer subtotals, total and grade out; includes the v1.3 GIGO input-integrity gate (stdlib Python, no dependencies)
+  - `skill/templates/metrics-template.json` — blank input fields
+  - `skill/templates/metrics-example.json` — worked example (60.4 pts, grade C)
 - `README.md` — English README (this file)
 - `README.zh-TW.md` — Traditional Chinese README
-- `SKILL.md` — Hermes Agent skill entry point
-- `AGENTS.md` — the single source of instructions for AI agents (Codex, Claude Code, Copilot, Cursor, Gemini CLI, …)
+- `AGENTS.md` — instructions for AI agents working on this repo
 - `CLAUDE.md` — Claude Code adapter (`@AGENTS.md` import)
 - `GEMINI.md` — Gemini CLI adapter (`@./AGENTS.md` import)
 - `.github/copilot-instructions.md` — GitHub Copilot adapter
 - `.cursor/rules/scorecard.mdc` — Cursor rule
 - `.aider.conf.yml` — Aider config (`read: AGENTS.md`)
-- `references/scorecard.md` — full scoring rules, anchor tables, formulas and sources (written in Traditional Chinese)
-- `scripts/scorecard.py` — JSON in → per-item scores (1-decimal), layer subtotals, total and grade out; includes the v1.3 GIGO input-integrity gate (stdlib Python, no dependencies)
-- `templates/metrics-template.json` — blank input fields
-- `templates/metrics-example.json` — worked example (60.4 pts, grade C)
-- `examples/example-metrics.json` — copy of the example
+- `examples/example-metrics.json` — sample input JSON
 - `LICENSE` — MIT
 
 ## Scoring architecture (v1.2, 0–100)
@@ -61,7 +62,7 @@ Numeric items are scored by linear interpolation between anchor points (clamped 
 ## Usage
 
 ```bash
-python scripts/scorecard.py templates/metrics-example.json
+python skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
 
 Output:
@@ -82,10 +83,11 @@ Total: 60.4/100  Grade: C
 ### As a Hermes Agent skill
 
 ```bash
-git clone https://github.com/HsinPu/trading-strategy-scorecard.git ~/.hermes/skills/trading/trading-strategy-scorecard
+git clone https://github.com/HsinPu/trading-strategy-scorecard.git
+cp -r trading-strategy-scorecard/skill ~/.hermes/skills/trading/trading-strategy-scorecard
 ```
 
-Windows path: `%LOCALAPPDATA%\hermes\skills\trading\trading-strategy-scorecard`
+Windows: copy the repo's `skill` folder to `%LOCALAPPDATA%\hermes\skills\trading\trading-strategy-scorecard`.
 
 Then just say "use trading-strategy-scorecard to evaluate this backtest".
 
@@ -95,7 +97,7 @@ Then just say "use trading-strategy-scorecard to evaluate this backtest".
 - One-liner example (run inside the repo):
 
 ```bash
-codex exec "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-example.json and report the total score, grade and weakest item"
+codex exec "Follow AGENTS.md: run skill/scripts/scorecard.py on skill/templates/metrics-example.json and report the total score, grade and weakest item"
 ```
 
 - Alternatively, copy `AGENTS.md` into your project or `~/.codex/AGENTS.md`, keeping the relative path `scripts/scorecard.py`.
@@ -121,18 +123,25 @@ codex exec "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-exam
 One-liners:
 
 ```bash
-claude "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-example.json and report total, grade, weakest item"
-gemini -p "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-example.json and report total, grade, weakest item"
+claude "Follow AGENTS.md: run skill/scripts/scorecard.py on skill/templates/metrics-example.json and report total, grade, weakest item"
+gemini -p "Follow AGENTS.md: run skill/scripts/scorecard.py on skill/templates/metrics-example.json and report total, grade, weakest item"
 aider --read AGENTS.md        # or rely on .aider.conf.yml
 ```
 
-For Copilot, Cursor, Windsurf, Cline, OpenCode and Antigravity, just open the repo and ask: "Follow AGENTS.md and score templates/metrics-example.json".
+For Copilot, Cursor, Windsurf, Cline, OpenCode and Antigravity, just open the repo and ask: "Follow AGENTS.md and score skill/templates/metrics-example.json".
 
 Popularity reference (Dec 2026): the Stack Overflow 2026 developer survey lists Claude Code (66%) and GitHub Copilot (59%) as the most-used AI coding agents, with Cursor, Codex CLI, Gemini CLI, Windsurf and Cline also widely used.
 
 ## Input fields
 
-See `templates/metrics-template.json`. Input-integrity (GIGO) fields: `costs_included` (must be true, else veto), `roundtrip_cost_pct` (round-trip cost %, informational), `fill_rule` (next_open / next_close; same_close = look-ahead veto), `lookahead_checked` (must be true), `params_frozen` (false = warning note). Key fields: `backtest_years` (backtest length in years; <1 = veto), `excess_return_pp` (excess annualized return, percentage points), `expectancy_r` (expectancy per trade, in R), `profit_factor`, `max_drawdown_pct`, `drawdown_duration_months`, `worst_month_pct`, `max_losing_streak`, `sharpe`, `sortino`, `calmar`, `trades`, `t_stat` (legacy; not scored since v1.1), `trials_k` (number of strategy variants tried — used for DSR), `dsr` (Deflated Sharpe Ratio, 0–1), `sqn` (System Quality Number), `pbo` (Probability of Backtest Overfitting, 0–1), `robust_without_top3` (yes / partial / no), `has_oos`, `walk_forward_positive_ratio` (0–1), `wfe` (Walk-Forward Efficiency, 0–1), `param_sensitivity` (low / medium / high — or a number: % performance change under a ±20% parameter shift), `cost_stress` (2x / 1.5x / none), `regimes` (all / some / none), `monte_carlo` (pass / weak / none), `rules_clear`, `known_bias`, plus informational `turnover_pm` and `capacity_usdt` (not scored).
+See `skill/templates/metrics-template.json`. Input-integrity (GIGO) fields: `costs_included` (must be true, else veto), `roundtrip_cost_pct` (round-trip cost %, informational), `fill_rule` (next_open / next_close; same_close = look-ahead veto), `lookahead_checked` (must be true), `params_frozen` (false = warning note). Key fields: `backtest_years` (backtest length in years; <1 = veto), `excess_return_pp` (excess annualized return, percentage points), `expectancy_r` (expectancy per trade, in R), `profit_factor`, `max_drawdown_pct`, `drawdown_duration_months`, `worst_month_pct`, `max_losing_streak`, `sharpe`, `sortino`, `calmar`, `trades`, `t_stat` (legacy; not scored since v1.1), `trials_k` (number of strategy variants tried — used for DSR), `dsr` (Deflated Sharpe Ratio, 0–1), `sqn` (System Quality Number), `pbo` (Probability of Backtest Overfitting, 0–1), `robust_without_top3` (yes / partial / no), `has_oos`, `walk_forward_positive_ratio` (0–1), `wfe` (Walk-Forward Efficiency, 0–1), `param_sensitivity` (low / medium / high — or a number: % performance change under a ±20% parameter shift), `cost_stress` (2x / 1.5x / none), `regimes` (all / some / none), `monte_carlo` (pass / weak / none), `rules_clear`, `known_bias`, plus informational `turnover_pm` and `capacity_usdt` (not scored).
+
+## What changed in v1.5
+
+- Repo restructured: the actual skill now lives in `skill/` (`SKILL.md`, `references/`, `scripts/`, `templates/`); the repo root keeps docs (`README*`, `AGENTS.md`, agent adapters), `examples/` and `LICENSE`.
+- Install = copy the `skill/` folder to `~/.hermes/skills/trading/trading-strategy-scorecard`.
+- Root-level commands in the docs now use `skill/...` paths.
+- Scoring logic, weights and anchors unchanged.
 
 ## What changed in v1.4
 
