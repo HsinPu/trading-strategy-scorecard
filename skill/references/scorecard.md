@@ -1,4 +1,4 @@
-# 通用交易策略評比表 — 完整版（v1.5）
+# 通用交易策略評比表 — 完整版（v1.6）
 
 **v1.3 加入 GIGO 誠實性檢查（輸入稽核）**。v1.2 起為連續評分版：數值型指標以「錨點 → 分數」分段線性內插（夾在 0 與滿分之間，四捨五入到小數 1 位）；類別型欄位維持等級制。總分 100，等級含子等級。
 五層權重：**A 獲利 18｜B 風控 24｜C 風險效率 18｜D 統計品質 20｜E 穩健性 20**。
@@ -183,6 +183,11 @@
 註：指標定義與常見門檻取自上述公開來源；權重、錨點、否決條款與等級線為本專案設計。
 
 ## 變更紀錄
+
+**v1.6（2026-12-17）**
+- 改清楚 SKILL.md 的 description（改為 "Score strategy backtests 0-100: veto gates, grades A+ to D."）
+- SKILL.md 新增「這個 skill 做什麼」段落（輸入／流程／輸出／用途／不做）
+- 評分邏輯不變
 
 **v1.5（2026-12-17）**
 - repo 重構：真正的 skill 移入 `skill/`（SKILL.md、references/、scripts/、templates/）；根目錄只留 README、AGENTS.md、agent adapters、examples、LICENSE
