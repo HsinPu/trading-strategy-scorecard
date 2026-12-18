@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard v2.1.1
+# Trading Strategy Scorecard v2.1.2
 
 Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/scorecard.md) for Codex, Hermes, Claude Code, Gemini CLI, Copilot, Cursor and Aider. Run from skill/ or prefix scripts and templates with skill/ from this root.
 
