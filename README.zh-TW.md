@@ -2,7 +2,7 @@
 
 # Trading Strategy Scorecard
 
-通用交易策略評比表：**7 條否決條款 + 五層 100 分制**，任何策略（趨勢、網格、套利、AI、存幣）都能用同一張表打分、排名、分級。
+通用交易策略評比表：**7 條否決條款 + 五層 100 分制（v1.1）**，任何策略（趨勢、網格、套利、AI、存幣）都能用同一張表打分、排名、分級。v1.1 以 DSR 取代 t-stat 代理，並加入 SQN、PBO、WFE。
 
 這個 repo 同時是一個 [Hermes Agent](https://github.com/NousResearch/hermes-agent) skill：`SKILL.md` 在根目錄，clone 進 skills 目錄即可用。
 
@@ -13,21 +13,21 @@
 - `SKILL.md` — Hermes Agent skill 入口
 - `AGENTS.md` — 給 Codex（OpenAI Codex CLI）與其他 agent 的使用說明
 - `references/scorecard.md` — 完整評分規則、門檻、公式與來源（繁體中文）
-- `scripts/scorecard.py` — 輸入 JSON → 輸出逐項分數、總分、等級（stdlib Python，無依賴）
+- `scripts/scorecard.py` — 輸入 JSON → 輸出逐項分數、各層小計、總分、等級（stdlib Python，無依賴）
 - `templates/metrics-template.json` — 空白輸入欄位
 - `templates/metrics-example.json` — 示範輸入（65 分 C 級）
 - `examples/example-metrics.json` — 同示範檔
 - `LICENSE` — MIT
 
-## 評分架構（0–100）
+## 評分架構（v1.1，0–100）
 
 | 層 | 滿分 | 內容 |
 |---|---|---|
-| A 獲利能力 | 20 | 超額年化報酬 10、Expectancy 5、Profit Factor 5 |
-| B 風險控制 | 25 | MaxDD 10、回撤持續 5、最大單月虧損 5、最大連敗 5 |
-| C 風險調整效率 | 20 | Sharpe 8、Sortino 6、Calmar 6 |
-| D 統計品質 | 15 | 交易筆數 6、統計顯著性 5、極端交易依賴 4 |
-| E 穩健性 | 20 | 樣本外 6、參數敏感 5、成本壓力 4、跨市況 3、Monte Carlo 2 |
+| A 獲利能力 | 18 | 超額年化報酬 9、Expectancy 5、Profit Factor 4 |
+| B 風險控制 | 24 | MaxDD 9、回撤持續 5、最大單月虧損 5、最大連敗 5 |
+| C 風險調整效率 | 18 | Sharpe 7、Sortino 6、Calmar 5 |
+| D 統計品質 | 20 | 交易筆數 5、Deflated Sharpe Ratio 5、SQN 4、極端交易依賴 4、PBO 2 |
+| E 穩健性 | 20 | 樣本外 5、Walk-Forward Efficiency 3、參數敏感 4、成本壓力 3、跨市況 3、Monte Carlo 2 |
 
 每項的完整門檻級距見 [`references/scorecard.md`](references/scorecard.md)。
 
@@ -59,8 +59,14 @@ python scripts/scorecard.py templates/metrics-example.json
 輸出：
 
 ```
-策略: 4H breakout demo (65 pts, grade C)
+策略: 4H breakout demo v1.1 (65 pts, grade C)
 ...
+---
+A 層: 11/18
+B 層: 13/24
+C 層: 12/18
+D 層: 12/20
+E 層: 17/20
 總分: 65/100  等級: C
 ```
 
@@ -88,7 +94,16 @@ codex exec "照 AGENTS.md 的規則，用 scripts/scorecard.py 評分 templates/
 
 ## 輸入欄位
 
-見 `templates/metrics-template.json`。重點欄位：`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`param_sensitivity`（low / medium / high）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`。
+見 `templates/metrics-template.json`。重點欄位：`backtest_years`（回測年數，<1 否決）、`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`（v1.0 遺留，v1.1 不計分）、`trials_k`（試過的策略變體數，算 DSR 用）、`dsr`（Deflated Sharpe Ratio，0–1）、`sqn`（System Quality Number）、`pbo`（回測過擬合機率，0–1）、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`wfe`（Walk-Forward Efficiency，0–1）、`param_sensitivity`（low / medium / high）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`，另有資訊欄 `turnover_pm`、`capacity_usdt`（不計分）。
+
+## v1.1 變更
+
+- 權重調整：A 20→18、B 25→24、C 20→18、D 15→20（E 維持 20）
+- D2 統計顯著性：t-stat 代理 → **Deflated Sharpe Ratio**（DSR ≥ 0.95 得 5 分；需 `trials_k`）
+- 新增計分項：**SQN**（4 分）、**PBO**（2 分）、**WFE**（3 分）
+- 新增欄位：`backtest_years`、`trials_k`、`dsr`、`sqn`、`pbo`、`wfe`；資訊欄 `turnover_pm`、`capacity_usdt`
+- 新增否決門檻：`backtest_years` < 1
+- `t_stat` 保留記錄、不再計分
 
 ## 來源
 
@@ -97,13 +112,20 @@ codex exec "照 AGENTS.md 的規則，用 scripts/scorecard.py 評分 templates/
 - Stratifyre — [Performance Metrics](https://stratifyre.com/docs/backtesting/performance-metrics/)
 - CME Group — [Moving Beyond the Illusion of Backtests](https://www.cmegroup.com/articles/2026/moving-beyond-the-illusion-of-backtests.html)
 - TraderEdge — [Profit Factor, Win Rate & Expectancy](https://traderedge.app/blog/profit-factor-win-rate-expectancy)
+- TraderEdge — [What Is EdgeScore?](https://traderedge.app/blog/what-is-edgescore)
+- StrategyQuant — [Ranking (Fitness)](https://strategyquant.com/doc-new/ranking/)
+- QuantMonitor — [System Quality Number (SQN)](https://quantmonitor.net/system-quality-number-sqn/)
+- Quant Memo — [Walk-Forward Efficiency Ratio](https://quantmemo.com/concepts/walk-forward-efficiency-ratio)
+- Portfolio Lab — [Deflated Sharpe ratio](https://portfolio-lab.net/knowledge/deflated-sharpe-ratio)
+- Bailey et al. — [The Probability of Backtest Overfitting](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)
+- Harvey & Liu — [Evaluating Trading Strategies](https://www.stat.berkeley.edu/~aldous/157/Papers/harvey.pdf)
 - BlockWest — [Measuring performance](https://blockwest.co/learn/trading-performance-metrics-explained/)
 - QuantPower — [Read a Strategy Backtest Report](https://quantpower.tech/backtest-performance-metrics)
 - Wikipedia — [Sharpe ratio](https://en.wikipedia.org/wiki/Sharpe_ratio)
 - ml4trading — [Deflated Sharpe Ratio](https://www.ml4trading.io/docs/diagnostic/methods/deflated-sharpe-ratio/)
 - Investopedia — [What's a Good Sharpe Ratio](https://www.investopedia.com/ask/answers/010815/what-good-sharpe-ratio.asp)
 
-權重、分數級距、否決條款與等級線為本專案設計（v1.0），非單一來源照抄。
+權重、分數級距、否決條款與等級線為本專案設計（v1.1），非單一來源照抄。
 
 ## 免責聲明
 
