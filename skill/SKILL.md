@@ -1,13 +1,13 @@
 ---
 name: trading-strategy-scorecard
-description: "Audit and grade backtests: quality, evidence, readiness."
+description: "稽核並評分策略回測：品質、證據可信度、實盤準備狀態。"
 license: MIT
 metadata:
-  version: "2.1.1"
+  version: "2.1.2"
   author: "HsinPu, Hermes Agent"
 ---
 
-# Trading Strategy Scorecard v2.1.1
+# Trading Strategy Scorecard v2.1.2
 
 Use Python 3.10+ from this skill directory. Read [input contracts and scoring](references/scorecard.md) before mapping a report. Keep source files intact.
 
