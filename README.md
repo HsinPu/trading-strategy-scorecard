@@ -2,7 +2,7 @@
 
 English · [繁體中文](README.zh-TW.md)
 
-**v2.1.1** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
+**v2.1.2** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
 
 ## Quick start
 
@@ -18,7 +18,7 @@ Copy the [blank template](skill/templates/metrics-template.json) to `settings.js
 
 ## Final assessment
 
-Each scored strategy ends with its **overall score out of 100**, strategy quality grade (final and raw), evidence coverage out of 100, execution points out of 10, checks passed out of seven, blockers and a live trading assessment. The overall score sums layers A–F. Execution already counts in F. Coverage stays separate. v2.1.1 keeps the v2.0 weights and grade limits.
+Each scored strategy ends with its **overall score out of 100**, strategy quality grade (final and raw), evidence coverage out of 100, execution points out of 10, checks passed out of seven, blockers and a live trading assessment. The overall score sums layers A–F. Execution already counts in F. Coverage stays separate. v2.1.2 keeps the v2.0 weights and grade limits.
 
 | `summary.live_decision` | When it applies | Next step |
 | --- | --- | --- |
