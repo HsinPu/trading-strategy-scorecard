@@ -1,4 +1,4 @@
-# 通用交易策略評比表 — 完整版（v1.3）
+# 通用交易策略評比表 — 完整版（v1.4）
 
 **v1.3 加入 GIGO 誠實性檢查（輸入稽核）**。v1.2 起為連續評分版：數值型指標以「錨點 → 分數」分段線性內插（夾在 0 與滿分之間，四捨五入到小數 1 位）；類別型欄位維持等級制。總分 100，等級含子等級。
 五層權重：**A 獲利 18｜B 風控 24｜C 風險效率 18｜D 統計品質 20｜E 穩健性 20**。
@@ -183,6 +183,10 @@
 註：指標定義與常見門檻取自上述公開來源；權重、錨點、否決條款與等級線為本專案設計。
 
 ## 變更紀錄
+
+**v1.4（2026-12-17）**
+- 只加文件：README/AGENTS 補上其他 AI agent 的使用說明（Claude Code、Copilot、Cursor、Gemini CLI、Windsurf、Cline、OpenCode、Antigravity、Aider）與 adapter 檔（CLAUDE.md、GEMINI.md、.github/copilot-instructions.md、.cursor/rules/scorecard.mdc、.aider.conf.yml）
+- 評分邏輯、權重、錨點皆不變
 
 **v1.3（2026-12-17）**
 - 新增 GIGO 輸入誠實性檢查：`costs_included`、`fill_rule`、`lookahead_checked` 任一不過 → 否決退回；`same_close` 成交 = look-ahead
