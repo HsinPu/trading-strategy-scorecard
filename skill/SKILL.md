@@ -3,11 +3,11 @@ name: trading-strategy-scorecard
 description: "Audit and grade backtests: quality, evidence, readiness."
 license: MIT
 metadata:
-  version: "2.0.2"
+  version: "2.1.1"
   author: "HsinPu, Hermes Agent"
 ---
 
-# Trading Strategy Scorecard v2.0.2
+# Trading Strategy Scorecard v2.1.1
 
 Use Python 3.10+ from this skill directory. Read [input contracts and scoring](references/scorecard.md) before mapping a report. Keep source files intact.
 
@@ -18,3 +18,15 @@ Use Python 3.10+ from this skill directory. Read [input contracts and scoring](r
 5. Report invalid, incomplete or vetoed cases with reasons and required evidence only. For scored cases report quality, capped and raw grades, confidence, readiness, six layers, weakest items, missing and failed checks, warnings, assumptions and next validation step. Include rolling, concentration, Monte Carlo and PBO sensitivity where available. Distinguish recalculation from declarations.
 
 Scores measure evidence under specified assumptions. Do not size orders, place trades, assert future profits or grant live approval. 僅供研究，非投資建議。
+
+## Required closing assessment
+
+End each user-facing review with **Overall assessment / 整體評估** in the user's language. In a comparison, give one conclusion per strategy. Use the CLI's final `summary` after reconciliation. Do not end with a list of files or a disclaimer in place of the assessment.
+
+- **整體得分** — `overall_score / max_score`, to one decimal place. This is the sum of A–F. Never add coverage or count execution twice.
+- **策略品質** — `quality_grade` and `raw_grade`. Name any cap.
+- **驗證可信度** — `confidence / 100` measures evidence coverage. Explain that failed checks also count as evidence.
+- **交易執行** — `execution.score / execution.max_score` and passed count out of seven. Name failures separately from unverified items. Include validation type, material warnings and the next check.
+- **能否實盤** — finish with the decision and its reason. `not_ready` means do not proceed, fix failures and retest. `insufficient_evidence` means defer pending evidence or review of warnings and caps. `manual_review` allows a human review only. Never infer approval from scores, coverage or exit code.
+
+For invalid, incomplete or vetoed inputs, show **未評分** with the reason, required correction and decision. Omit numeric scores and grades.
