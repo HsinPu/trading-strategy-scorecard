@@ -2,7 +2,7 @@ English | [繁體中文](README.zh-TW.md)
 
 # Trading Strategy Scorecard
 
-**A universal 0–100 evaluation rubric for trading strategies: 7 veto gates + a five-layer scoring system (v1.2).** Any strategy — trend-following, grid, arbitrage, AI, buy-and-hold — can be scored, ranked and graded on the same sheet. v1.2 scores numeric items continuously (piecewise-linear interpolation between anchor points, 1 decimal) and adds sub-grades (A+ … D).
+**A universal 0–100 evaluation rubric for trading strategies: 7 veto gates + a five-layer scoring system (v1.3).** Any strategy — trend-following, grid, arbitrage, AI, buy-and-hold — can be scored, ranked and graded on the same sheet. v1.2 scores numeric items continuously (piecewise-linear interpolation between anchor points, 1 decimal) and adds sub-grades (A+ … D); v1.3 adds the GIGO input-integrity gate (costs included, next-bar fills, look-ahead checked) and arithmetic consistency checks.
 
 This repo doubles as a [Hermes Agent](https://github.com/NousResearch/hermes-agent) skill: `SKILL.md` lives at the root — clone it into your skills directory and it works.
 
@@ -13,7 +13,7 @@ This repo doubles as a [Hermes Agent](https://github.com/NousResearch/hermes-age
 - `SKILL.md` — Hermes Agent skill entry point
 - `AGENTS.md` — usage instructions for Codex (OpenAI Codex CLI) and other agents
 - `references/scorecard.md` — full scoring rules, anchor tables, formulas and sources (written in Traditional Chinese)
-- `scripts/scorecard.py` — JSON in → per-item scores (1-decimal), layer subtotals, total and grade out (stdlib Python, no dependencies)
+- `scripts/scorecard.py` — JSON in → per-item scores (1-decimal), layer subtotals, total and grade out; includes the v1.3 GIGO input-integrity gate (stdlib Python, no dependencies)
 - `templates/metrics-template.json` — blank input fields
 - `templates/metrics-example.json` — worked example (60.4 pts, grade C)
 - `examples/example-metrics.json` — copy of the example
@@ -62,7 +62,8 @@ python scripts/scorecard.py templates/metrics-example.json
 Output:
 
 ```
-Strategy: 4H breakout demo v1.2 (60.4 pts, grade C)
+Strategy: 4H breakout demo v1.3 (60.4 pts, grade C)
+稽核: PASS（含成本、下一根成交、look-ahead 已檢查）
 ...
 ---
 A layer: 9.5/18
@@ -97,7 +98,15 @@ codex exec "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-exam
 
 ## Input fields
 
-See `templates/metrics-template.json`. Key fields: `backtest_years` (backtest length in years; <1 = veto), `excess_return_pp` (excess annualized return, percentage points), `expectancy_r` (expectancy per trade, in R), `profit_factor`, `max_drawdown_pct`, `drawdown_duration_months`, `worst_month_pct`, `max_losing_streak`, `sharpe`, `sortino`, `calmar`, `trades`, `t_stat` (legacy; not scored since v1.1), `trials_k` (number of strategy variants tried — used for DSR), `dsr` (Deflated Sharpe Ratio, 0–1), `sqn` (System Quality Number), `pbo` (Probability of Backtest Overfitting, 0–1), `robust_without_top3` (yes / partial / no), `has_oos`, `walk_forward_positive_ratio` (0–1), `wfe` (Walk-Forward Efficiency, 0–1), `param_sensitivity` (low / medium / high — or a number: % performance change under a ±20% parameter shift), `cost_stress` (2x / 1.5x / none), `regimes` (all / some / none), `monte_carlo` (pass / weak / none), `rules_clear`, `known_bias`, plus informational `turnover_pm` and `capacity_usdt` (not scored).
+See `templates/metrics-template.json`. Input-integrity (GIGO) fields: `costs_included` (must be true, else veto), `roundtrip_cost_pct` (round-trip cost %, informational), `fill_rule` (next_open / next_close; same_close = look-ahead veto), `lookahead_checked` (must be true), `params_frozen` (false = warning note). Key fields: `backtest_years` (backtest length in years; <1 = veto), `excess_return_pp` (excess annualized return, percentage points), `expectancy_r` (expectancy per trade, in R), `profit_factor`, `max_drawdown_pct`, `drawdown_duration_months`, `worst_month_pct`, `max_losing_streak`, `sharpe`, `sortino`, `calmar`, `trades`, `t_stat` (legacy; not scored since v1.1), `trials_k` (number of strategy variants tried — used for DSR), `dsr` (Deflated Sharpe Ratio, 0–1), `sqn` (System Quality Number), `pbo` (Probability of Backtest Overfitting, 0–1), `robust_without_top3` (yes / partial / no), `has_oos`, `walk_forward_positive_ratio` (0–1), `wfe` (Walk-Forward Efficiency, 0–1), `param_sensitivity` (low / medium / high — or a number: % performance change under a ±20% parameter shift), `cost_stress` (2x / 1.5x / none), `regimes` (all / some / none), `monte_carlo` (pass / weak / none), `rules_clear`, `known_bias`, plus informational `turnover_pm` and `capacity_usdt` (not scored).
+
+## What changed in v1.3
+
+- New GIGO input-integrity gate: `costs_included`, `fill_rule` (must be next_open / next_close; same_close counts as look-ahead) and `lookahead_checked` — if missing or failed → veto, no score.
+- New fields: `roundtrip_cost_pct` (informational) and `params_frozen` (false → warning note).
+- New arithmetic consistency notes: `t_stat` vs |Sharpe|×√years, Sortino ≥ Sharpe, MaxDD ≥ |worst month|.
+- Output prints an `稽核: PASS` (audit passed) line when the gate passes.
+- Scores, weights and grades unchanged (example stays 60.4, grade C).
 
 ## What changed in v1.2
 
