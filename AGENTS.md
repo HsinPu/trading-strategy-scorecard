@@ -4,7 +4,7 @@
 
 這個 repo 是「通用交易策略評比表」：否決條款 + GIGO 誠實性檢查 + 五層 100 分制（A 獲利 18／B 風控 24／C 風險效率 18／D 統計品質 20／E 穩健性 20）。
 v1.2 起為連續評分版（錨點線性內插、1 位小數、子等級 A+…D）；v1.3 加輸入誠實性檢查（GIGO gate）。
-規則與錨點表在 `references/scorecard.md`；計分器在 `scripts/scorecard.py`（Python 3 stdlib，無依賴，唯一計分來源）。
+規則與錨點表在 `skill/references/scorecard.md`；計分器在 `skill/scripts/scorecard.py`（Python 3 stdlib，無依賴，唯一計分來源）。
 SKILL.md 是給 Hermes Agent 的入口；Codex 以本檔為準。
 
 ## 典型任務
@@ -12,8 +12,8 @@ SKILL.md 是給 Hermes Agent 的入口；Codex 以本檔為準。
 使用者給你一份回測結果（表格、文字、CSV 或截圖數字），要你評分或比較策略時：
 
 0. **先問稽核欄位**（不能幫使用者假設 true）：回測有沒有含手續費＋滑價（`costs_included`、`roundtrip_cost_pct`）？成交是訊號收盤確認後下一根開盤（`fill_rule=next_open`）嗎？有沒有檢查過沒有偷看未來（`lookahead_checked`）？參數是否回測前就凍結（`params_frozen`）？
-1. 把數據整理成 `templates/metrics-template.json` 的欄位，存成新的 JSON 檔（例：`my-strategy.json`）。
-2. 執行：`python scripts/scorecard.py my-strategy.json`
+1. 把數據整理成 `skill/templates/metrics-template.json` 的欄位，存成新的 JSON 檔（例：`my-strategy.json`）。
+2. 執行：`python skill/scripts/scorecard.py my-strategy.json`
 3. 回報（必含）：
    - 總分 /100（1 位小數）與等級（A+ / A / B+ / B / C+ / C / D）
    - 各層小計（A/B/C/D/E）
@@ -25,8 +25,8 @@ SKILL.md 是給 Hermes Agent 的入口；Codex 以本檔為準。
 
 ## 硬規則
 
-- 分數只認 `scripts/scorecard.py`（v1.3）的輸出；不要心算、不要自行改錨點或門檻。
-- 不要修改 `references/scorecard.md` 的錨點或 `scripts/scorecard.py` 的計分邏輯，除非使用者要出新版本（同步更新 SKILL.md 與 README 的版本）。
+- 分數只認 `skill/scripts/scorecard.py`（v1.5）的輸出；不要心算、不要自行改錨點或門檻。
+- 不要修改 `skill/references/scorecard.md` 的錨點或 `skill/scripts/scorecard.py` 的計分邏輯，除非使用者要出新版本（同步更新 SKILL.md 與 README 的版本）。
 - 缺欄位時先問使用者，不要亂填、不要用預設值假裝有數據。
 - 不要把 `costs_included` / `lookahead_checked` 自動填 true；使用者沒確認就先問。
 - 不要承諾投資報酬；回覆結尾加一行「僅供研究，非投資建議」。
@@ -72,7 +72,7 @@ SKILL.md 是給 Hermes Agent 的入口；Codex 以本檔為準。
 ## 指令
 
 ```bash
-python scripts/scorecard.py templates/metrics-example.json   # 示範：稽核 PASS、60.4/100 C 級
+python skill/scripts/scorecard.py skill/templates/metrics-example.json   # 示範：稽核 PASS、60.4/100 C 級
 ```
 
 ## 完成標準
