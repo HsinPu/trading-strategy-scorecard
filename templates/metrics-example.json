@@ -1,5 +1,6 @@
 {
-  "name": "4H breakout demo (65 pts, grade C)",
+  "name": "4H breakout demo v1.1 (65 pts, grade C)",
+  "backtest_years": 3.0,
   "excess_return_pp": 5.0,
   "expectancy_r": 0.18,
   "profit_factor": 1.35,
@@ -12,13 +13,20 @@
   "calmar": 0.8,
   "trades": 87,
   "t_stat": 1.5,
+  "trials_k": 12,
+  "dsr": 0.91,
+  "sqn": 2.1,
+  "pbo": 0.35,
   "robust_without_top3": "yes",
   "has_oos": true,
   "walk_forward_positive_ratio": 0.67,
+  "wfe": 0.55,
   "param_sensitivity": "low",
   "cost_stress": "2x",
   "regimes": "all",
   "monte_carlo": "weak",
   "rules_clear": true,
-  "known_bias": false
+  "known_bias": false,
+  "turnover_pm": 2,
+  "capacity_usdt": 5000
 }
