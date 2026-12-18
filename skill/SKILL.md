@@ -1,7 +1,7 @@
 ---
 name: trading-strategy-scorecard
-description: Score any trading strategy 0-100 with veto gates.
-version: 1.5.0
+description: Score strategy backtests 0-100: veto gates, grades A+ to D.
+version: 1.6.0
 author: HsinPu, Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -11,9 +11,18 @@ metadata:
     related_skills: []
 ---
 
-# Trading Strategy Scorecard (v1.4)
+# Trading Strategy Scorecard (v1.6)
 
 把任何交易策略或回測報告變成可比較的 0-100 分：先過 7 條否決條款＋GIGO 誠實性檢查，再算五層加權分數（A 獲利 18／B 風控 24／C 風險效率 18／D 統計品質 20／E 穩健性 20），最後給 A+ 到 D 等級。v1.2 起為連續評分（錨點線性內插、1 位小數）＋子等級；v1.3 加入輸入誠實性檢查（GIGO gate）與算術一致性檢查；v1.4 補上其他 AI agent 的 adapter（CLAUDE.md／GEMINI.md／Copilot／Cursor／Aider）與使用說明；v1.5 把 repo 重構為「根目錄＝說明＋範例，`skill/`＝真正的 skill」——安裝時把整個 `skill/` 資料夾複製到 skills 目錄即可。只做評比，不下單，不是投資建議。
+
+## 這個 skill 做什麼
+
+- **一句話**：給它一份交易策略的回測結果（JSON），它先擋掉不合格的，再給 0-100 分與等級。
+- **輸入**：`templates/metrics-template.json` 的欄位（Sharpe、MaxDD、PF、DSR、SQN、PBO、WFE…＋GIGO 稽核欄位）
+- **流程**：① 否決條款（期望值 ≤0、PF <1.1、樣本 <30 筆、無 OOS、MaxDD >50%…）→ ② GIGO 稽核（含成本、下一根成交、檢查 look-ahead）→ ③ 五層 100 分制逐項線性內插計分 → ④ 等級 A+～D
+- **輸出**：總分（1 位小數）、等級、各層小計（A/B/C/D/E）、最弱項、一致性警訊、下一步建議
+- **用途**：判斷「這策略能不能上真錢」、比較兩版策略誰更好、追蹤改版有沒有進步
+- **不做**：不下單、不產生策略、不保證報酬；不是投資建議
 
 ## When to Use
 
