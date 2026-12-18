@@ -1,6 +1,6 @@
-# 通用交易策略評比表 — 完整版（v1.2）
+# 通用交易策略評比表 — 完整版（v1.3）
 
-**v1.2 是連續評分版**：數值型指標以「錨點 → 分數」分段線性內插（夾在 0 與滿分之間，四捨五入到小數 1 位）；類別型欄位維持等級制。總分 100，等級含子等級。
+**v1.3 加入 GIGO 誠實性檢查（輸入稽核）**。v1.2 起為連續評分版：數值型指標以「錨點 → 分數」分段線性內插（夾在 0 與滿分之間，四捨五入到小數 1 位）；類別型欄位維持等級制。總分 100，等級含子等級。
 五層權重：**A 獲利 18｜B 風控 24｜C 風險效率 18｜D 統計品質 20｜E 穩健性 20**。
 
 ## 0. 否決條款（任一不過 → 不評分）
@@ -12,6 +12,22 @@
 5. MaxDD > 50%（未加風控）→ 淘汰
 6. 規則說不清、反覆改參數直到曲線漂亮 → 淘汰
 7. 偷看未來（look-ahead）、存活者偏差等未修正 → 淘汰
+
+## 0.5 輸入誠實性檢查（GIGO gate，v1.3）
+
+評分前必須確認以下 3 項；任一不過 → **否決、退回補做、不給分**：
+
+| 欄位 | 要求 | 不過時 |
+|---|---|---|
+| `costs_included` | `true`：回測已含手續費與滑價（並在 `roundtrip_cost_pct` 記下來回成本 %，資訊用） | 未確認 → 退回 |
+| `fill_rule` | `next_open` 或 `next_close`：訊號在 K 線收盤確認、下一根成交 | `same_close`／`same_bar` → 視為 look-ahead 退回；未填 → 退回 |
+| `lookahead_checked` | `true`：已檢查沒有用未來資料（訊號、指標、標準化都只用當下之前的資料） | 未確認 → 退回 |
+
+- `params_frozen`（建議 `true`）：參數在回測前已凍結；`false` → 只出「註:」提醒過擬合，不扣分。
+- **算術一致性檢查**（只出註記，不扣分）：
+  - `t_stat` 應約等於 |Sharpe| × √年數（差超過 2 倍 → 提示）
+  - 通常 Sortino ≥ Sharpe（若相反 → 提示）
+  - MaxDD 應 ≥ |最大單月虧損|（若相反 → 提示）
 
 ## 內插規則
 
@@ -85,16 +101,26 @@
 - 套利／高頻：另看換手率與容量（capacity）、成本敏感度
 - 低頻（年交易 <20 筆）：Sharpe 不可靠，改以 Expectancy + Monte Carlo 為主
 
-## 欄位說明（v1.1 起適用）
+## 欄位說明
 
+**GIGO 稽核欄位（v1.3）**
+- `costs_included`（bool）：回測是否已含手續費＋滑價；`false`／缺 → 否決
+- `roundtrip_cost_pct`（number）：來回成本 %（資訊用，例 0.2）
+- `fill_rule`（string）：`next_open` / `next_close`；`same_close` → look-ahead 否決
+- `lookahead_checked`（bool）：是否已檢查偷看未來
+- `params_frozen`（bool）：參數是否在回測前凍結（false → 註記）
+
+**基本欄位（v1.0）**
 - `backtest_years`：回測年數（<1 → 否決門檻）
+- `excess_return_pp`、`expectancy_r`、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`（v1.0 遺留，不計分）
+
+**統計欄位（v1.1）**
 - `trials_k`：試過的策略變體／參數組合數（算 DSR 用，請誠實記錄）
 - `dsr`：Deflated Sharpe Ratio，0-1
 - `sqn`：System Quality Number = Expectancy(R) ÷ R 標準差 × √N（N 上限 100）
 - `pbo`：Probability of Backtest Overfitting，0-1
 - `wfe`：Walk-Forward Efficiency = 樣本外年化報酬 ÷ 樣本內年化報酬
 - 資訊欄位（不計分）：`turnover_pm`（月均交易筆數）、`capacity_usdt`（估計可承受資金）
-- `t_stat`：v1.0 遺留欄位；v1.1 起不再計分，只保留記錄
 
 ### 怎麼得到這些值
 
@@ -126,14 +152,15 @@
 ## 常見錯誤
 
 - 只看總報酬／勝率／Sharpe 單項
-- 沒扣成本、滑價
+- 沒扣成本、滑價（v1.3 起 costs_included 未確認直接退回）
+- 訊號與成交同根 K 線（look-ahead）；正確是收盤確認、下一根成交
 - 樣本太小就下結論（<100 筆都算暫定）
 - 用同一段資料調參又驗證（要 walk-forward／OOS）
 - 測很多參數組合挑最好那組卻沒做 DSR／PBO（選擇偏差）
-- 拿 t-stat 當最終顯著性：沒校正「試了很多次」
 - 沒記錄 trials_k → DSR 無意義
 - 拿 v1.1 和 v1.2 的分數直接比（錨點校正不同）
 - 把最佳幾筆大賺當常態（拿掉後轉虧＝脆弱）
+- 把稽核欄位當裝飾：腳本只能查算術一致性，回測本身要老實
 
 ## 來源
 
@@ -157,6 +184,13 @@
 
 ## 變更紀錄
 
+**v1.3（2026-12-17）**
+- 新增 GIGO 輸入誠實性檢查：`costs_included`、`fill_rule`、`lookahead_checked` 任一不過 → 否決退回；`same_close` 成交 = look-ahead
+- 新增 `roundtrip_cost_pct`（資訊）、`params_frozen`（false → 註記）
+- 新增算術一致性檢查（註記）：t_stat vs |Sharpe|×√年數、Sortino ≥ Sharpe、MaxDD ≥ |最大單月虧損|
+- 輸出多一行「稽核: PASS（含成本、下一根成交、look-ahead 已檢查）」
+- 分數與權重不變（示範仍 60.4 C）
+
 **v1.2（2026-12-17）**
 - 數值型指標改為錨點線性內插（1 位小數）；類別型維持等級制
 - 新增子等級：A+（93+）／A（85+）／B+（78+）／B（70+）／C+（62+）／C（55+）／D
@@ -174,7 +208,7 @@
 **v1.0**
 - 初版：五層 20/25/20/15/20，18 項指標
 
-## 示範算例（v1.2，60.4 分 C 級）
+## 示範算例（v1.3，60.4 分 C 級）
 
 輸入見 `templates/metrics-example.json`；執行 `python scripts/scorecard.py templates/metrics-example.json`：
-A 9.5/18、B 14.4/24、C 9.9/18、D 11.7/20、E 14.9/20 → 總分 60.4 → C 級（只准模擬盤）。
+先印「稽核: PASS」→ A 9.5/18、B 14.4/24、C 9.9/18、D 11.7/20、E 14.9/20 → 總分 60.4 → C 級（只准模擬盤）。
