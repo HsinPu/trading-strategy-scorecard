@@ -1,8 +1,8 @@
-"""Trading Strategy Scorecard v2.0.2. Pure scoring functions."""
+"""Trading Strategy Scorecard v2.1.1. Pure scoring functions."""
 import math
 from anchors import ANCHORS, _interp
 
-VERSION = "2.0.2"
+VERSION = "2.1.1"
 LAYER_MAX = dict(A=15, B=25, C=15, D=15, E=20, F=10)
 PROFILES = {
     "generic": "capital,gap,delay,liquidity,data_gap,native,paper",
@@ -103,7 +103,40 @@ def grade(total):
     return next(label for threshold,label in GRADES if total >= threshold)
 
 
-def score(m):
+def score(m, *, unreconciled_pnl=0):
+    """Return the score and one decision after all input checks."""
+    if type(unreconciled_pnl) not in (int, float) or not math.isfinite(unreconciled_pnl):
+        raise ValueError("unreconciled_pnl must be finite")
+    result = _score(m, unreconciled_pnl)
+    result["summary"] = summarize(result, m.get("validation"))
+    return result
+
+
+def summarize(result, validation):
+    """Keep coverage separate from points. No outcome authorizes trading."""
+    if result["status"] == "veto":
+        return dict(live_decision="not_ready", veto=result["veto"])
+    if result["status"] == "incomplete":
+        return dict(live_decision="insufficient_evidence", missing=result["missing"])
+
+    checks = [label for code, label in result["labels"].items() if code.startswith("F")]
+    failed = result["failed"]
+    missing = result["missing"]
+    execution = dict(
+        score=result["layers"]["F"], max_score=LAYER_MAX["F"],
+        passed=[k for k in checks if k not in failed and k not in missing],
+        failed=failed, missing=[k for k in checks if k in missing],
+    )
+    decision = {"failed": "not_ready", "incomplete": "insufficient_evidence",
+                "checks complete": "manual_review"}[result["readiness"]]
+    return dict(overall_score=result["total"], max_score=sum(LAYER_MAX.values()),
+                quality_grade=result["grade"], raw_grade=result["raw_grade"],
+                confidence=result["confidence"], execution=execution,
+                validation=validation, readiness=result["readiness"],
+                live_decision=decision)
+
+
+def _score(m, unreconciled_pnl):
     validate(m)
     audit = list(CHECKS)+["profile", "validation", "fill_rule"]
     if m.get("fill_rule") == "mixed_next_bar":
@@ -190,6 +223,8 @@ def score(m):
         notes.append("Simulated equity fell below the supplied maintenance threshold.")
     if ex.get(keys[0]) is False or (m.get("mc_ruin_rate") or 0) >= .05:
         caps["capital risk"] = "C"
+    if abs(unreconciled_pnl) > .01:
+        notes.append("Reconcile trade P&L and change in equity.")
     raw = grade(total)
     grades = [g for _,g in GRADES]
     final = max([raw,*caps.values()],key=grades.index)
