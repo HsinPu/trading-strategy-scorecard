@@ -2,7 +2,7 @@
 
 English · [繁體中文](README.zh-TW.md)
 
-**v2.0.0** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
+**v2.0.1** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
 
 ## Quick start
 
