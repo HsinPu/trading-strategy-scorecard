@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard 2.0.0
+# Trading Strategy Scorecard 2.0.1
 
 ## 資料與稽核
 
