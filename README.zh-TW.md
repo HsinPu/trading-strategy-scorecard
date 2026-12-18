@@ -8,20 +8,21 @@
 
 ## 檔案結構
 
+- `skill/` — 真正的 Hermes Agent skill（安裝時複製這個資料夾）
+  - `skill/SKILL.md` — skill 入口
+  - `skill/references/scorecard.md` — 完整評分規則、錨點表、公式與來源（繁體中文）
+  - `skill/scripts/scorecard.py` — 輸入 JSON → 輸出逐項分數（1 位小數）、各層小計、總分、等級；含 v1.3 GIGO 輸入稽核（stdlib Python，無依賴）
+  - `skill/templates/metrics-template.json` — 空白輸入欄位
+  - `skill/templates/metrics-example.json` — 示範輸入（60.4 分 C 級）
 - `README.md` — 英文 README
 - `README.zh-TW.md` — 繁體中文 README（本檔）
-- `SKILL.md` — Hermes Agent skill 入口
-- `AGENTS.md` — 所有 AI agent 的單一指示來源（Codex、Claude Code、Copilot、Cursor、Gemini CLI…）
+- `AGENTS.md` — 給 AI agent 的 repo 指示
 - `CLAUDE.md` — Claude Code adapter（`@AGENTS.md` import）
 - `GEMINI.md` — Gemini CLI adapter（`@./AGENTS.md` import）
 - `.github/copilot-instructions.md` — GitHub Copilot adapter
 - `.cursor/rules/scorecard.mdc` — Cursor rule
 - `.aider.conf.yml` — Aider 設定（`read: AGENTS.md`）
-- `references/scorecard.md` — 完整評分規則、錨點表、公式與來源（繁體中文）
-- `scripts/scorecard.py` — 輸入 JSON → 輸出逐項分數（1 位小數）、各層小計、總分、等級；含 v1.3 GIGO 輸入稽核（stdlib Python，無依賴）
-- `templates/metrics-template.json` — 空白輸入欄位
-- `templates/metrics-example.json` — 示範輸入（60.4 分 C 級）
-- `examples/example-metrics.json` — 同示範檔
+- `examples/example-metrics.json` — 範例輸入 JSON
 - `LICENSE` — MIT
 
 ## 評分架構（v1.2，0–100）
@@ -61,7 +62,7 @@
 ## 用法
 
 ```bash
-python scripts/scorecard.py templates/metrics-example.json
+python skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
 
 輸出：
@@ -82,10 +83,11 @@ E 層: 14.9/20
 ### 當 Hermes Agent skill 用
 
 ```bash
-git clone https://github.com/HsinPu/trading-strategy-scorecard.git ~/.hermes/skills/trading/trading-strategy-scorecard
+git clone https://github.com/HsinPu/trading-strategy-scorecard.git
+cp -r trading-strategy-scorecard/skill ~/.hermes/skills/trading/trading-strategy-scorecard
 ```
 
-Windows 對應路徑：`%LOCALAPPDATA%\hermes\skills\trading\trading-strategy-scorecard`
+Windows：把 repo 的 `skill` 資料夾複製到 `%LOCALAPPDATA%\hermes\skills\trading\trading-strategy-scorecard`。
 
 之後直接說「用 trading-strategy-scorecard 評這份回測」即可。
 
@@ -95,7 +97,7 @@ Windows 對應路徑：`%LOCALAPPDATA%\hermes\skills\trading\trading-strategy-sc
 - 一行示範（在 repo 目錄執行）：
 
 ```bash
-codex exec "照 AGENTS.md 的規則，用 scripts/scorecard.py 評分 templates/metrics-example.json，回報總分、等級、最弱項"
+codex exec "照 AGENTS.md 的規則，用 skill/scripts/scorecard.py 評分 skill/templates/metrics-example.json，回報總分、等級、最弱項"
 ```
 
 - 也可以把 `AGENTS.md` 的內容貼進你專案或 `~/.codex/AGENTS.md`，並保留 `scripts/scorecard.py` 的相對路徑。
@@ -121,18 +123,25 @@ codex exec "照 AGENTS.md 的規則，用 scripts/scorecard.py 評分 templates/
 一行示範：
 
 ```bash
-claude "照 AGENTS.md：用 scripts/scorecard.py 評 templates/metrics-example.json，回報總分、等級、最弱項"
-gemini -p "照 AGENTS.md：用 scripts/scorecard.py 評 templates/metrics-example.json，回報總分、等級、最弱項"
+claude "照 AGENTS.md：用 skill/scripts/scorecard.py 評 skill/templates/metrics-example.json，回報總分、等級、最弱項"
+gemini -p "照 AGENTS.md：用 skill/scripts/scorecard.py 評 skill/templates/metrics-example.json，回報總分、等級、最弱項"
 aider --read AGENTS.md        # 或直接吃 .aider.conf.yml
 ```
 
-Copilot、Cursor、Windsurf、Cline、OpenCode、Antigravity：打開 repo 後直接說「照 AGENTS.md 幫我評 templates/metrics-example.json」即可。
+Copilot、Cursor、Windsurf、Cline、OpenCode、Antigravity：打開 repo 後直接說「照 AGENTS.md 幫我評 skill/templates/metrics-example.json」即可。
 
 熱門度參考（2026-12）：Stack Overflow 2026 開發者調查顯示 Claude Code（66%）與 GitHub Copilot（59%）是最多人在用的 AI coding agent，Cursor、Codex CLI、Gemini CLI、Windsurf、Cline 也常見。
 
 ## 輸入欄位
 
-見 `templates/metrics-template.json`。GIGO 稽核欄位：`costs_included`（必須 true，否則否決）、`roundtrip_cost_pct`（來回成本 %，資訊）、`fill_rule`（next_open / next_close；same_close＝look-ahead 否決）、`lookahead_checked`（必須 true）、`params_frozen`（false＝註記）。重點欄位：`backtest_years`（回測年數，<1 否決）、`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`（v1.0 遺留，v1.1 起不計分）、`trials_k`（試過的策略變體數，算 DSR 用）、`dsr`（Deflated Sharpe Ratio，0–1）、`sqn`（System Quality Number）、`pbo`（回測過擬合機率，0–1）、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`wfe`（Walk-Forward Efficiency，0–1）、`param_sensitivity`（low / medium / high，或填數字：±20% 參數變動的績效變化 %）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`，另有資訊欄 `turnover_pm`、`capacity_usdt`（不計分）。
+見 `skill/templates/metrics-template.json`。GIGO 稽核欄位：`costs_included`（必須 true，否則否決）、`roundtrip_cost_pct`（來回成本 %，資訊）、`fill_rule`（next_open / next_close；same_close＝look-ahead 否決）、`lookahead_checked`（必須 true）、`params_frozen`（false＝註記）。重點欄位：`backtest_years`（回測年數，<1 否決）、`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`（v1.0 遺留，v1.1 起不計分）、`trials_k`（試過的策略變體數，算 DSR 用）、`dsr`（Deflated Sharpe Ratio，0–1）、`sqn`（System Quality Number）、`pbo`（回測過擬合機率，0–1）、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`wfe`（Walk-Forward Efficiency，0–1）、`param_sensitivity`（low / medium / high，或填數字：±20% 參數變動的績效變化 %）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`，另有資訊欄 `turnover_pm`、`capacity_usdt`（不計分）。
+
+## v1.5 變更
+
+- repo 重構：真正的 skill 移入 `skill/` 資料夾（`SKILL.md`、`references/`、`scripts/`、`templates/`）；repo 根目錄只留說明（`README*`、`AGENTS.md`、agent adapters）、`examples/`、`LICENSE`
+- 安裝方式改為把 `skill/` 資料夾複製到 `~/.hermes/skills/trading/trading-strategy-scorecard`
+- 文件裡在 repo 根目錄執行的指令改走 `skill/...` 路徑
+- 評分邏輯、權重、錨點不變
 
 ## v1.4 變更
 
