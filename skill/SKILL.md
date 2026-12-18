@@ -1,13 +1,13 @@
 ---
 name: trading-strategy-scorecard
-description: "Score, audit or compare trading backtests from JSON, trade logs, daily equity and candidate CSVs. 評估策略品質、驗證可信度、過度擬合與實盤準備狀態。"
+description: "Audit and grade backtests: quality, evidence, readiness."
 license: MIT
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
   author: "HsinPu, Hermes Agent"
 ---
 
-# Trading Strategy Scorecard v2.0.0
+# Trading Strategy Scorecard v2.0.1
 
 Use Python 3.10+ from this skill directory. Read [input contracts and scoring](references/scorecard.md) before mapping a report. Keep source files intact.
 
