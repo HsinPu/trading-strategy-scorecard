@@ -11,7 +11,12 @@ This repo doubles as a [Hermes Agent](https://github.com/NousResearch/hermes-age
 - `README.md` — English README (this file)
 - `README.zh-TW.md` — Traditional Chinese README
 - `SKILL.md` — Hermes Agent skill entry point
-- `AGENTS.md` — usage instructions for Codex (OpenAI Codex CLI) and other agents
+- `AGENTS.md` — the single source of instructions for AI agents (Codex, Claude Code, Copilot, Cursor, Gemini CLI, …)
+- `CLAUDE.md` — Claude Code adapter (`@AGENTS.md` import)
+- `GEMINI.md` — Gemini CLI adapter (`@./AGENTS.md` import)
+- `.github/copilot-instructions.md` — GitHub Copilot adapter
+- `.cursor/rules/scorecard.mdc` — Cursor rule
+- `.aider.conf.yml` — Aider config (`read: AGENTS.md`)
 - `references/scorecard.md` — full scoring rules, anchor tables, formulas and sources (written in Traditional Chinese)
 - `scripts/scorecard.py` — JSON in → per-item scores (1-decimal), layer subtotals, total and grade out; includes the v1.3 GIGO input-integrity gate (stdlib Python, no dependencies)
 - `templates/metrics-template.json` — blank input fields
@@ -96,9 +101,44 @@ codex exec "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-exam
 - Alternatively, copy `AGENTS.md` into your project or `~/.codex/AGENTS.md`, keeping the relative path `scripts/scorecard.py`.
 - Hermes reads `SKILL.md`; Codex (and other agents) read `AGENTS.md`.
 
+## For other AI agents
+
+`AGENTS.md` is the single source of instructions; most current coding agents read it natively. For the rest, small adapter files are included:
+
+| Agent | How it loads instructions | Included here |
+|---|---|---|
+| OpenAI Codex | `AGENTS.md` (native) | `AGENTS.md` |
+| Claude Code | reads `AGENTS.md` only when no `CLAUDE.md` exists — the included `CLAUDE.md` imports it | `CLAUDE.md` (`@AGENTS.md`) |
+| GitHub Copilot (coding agent / VS Code) | `AGENTS.md`; VS Code also loads `.github/copilot-instructions.md` (enable `chat.useAgentsMdFile` for AGENTS.md) | `.github/copilot-instructions.md` |
+| Cursor | `AGENTS.md` + `.cursor/rules/*.mdc` | `.cursor/rules/scorecard.mdc` |
+| Gemini CLI | `GEMINI.md` (or add `AGENTS.md` to `context.fileName` in settings) | `GEMINI.md` (`@./AGENTS.md`) |
+| Windsurf | `AGENTS.md` (native) / `.windsurf/rules/*.md` | — |
+| Cline / Roo Code | `AGENTS.md` (native) / `.clinerules/`, `.roo/rules/` | — |
+| OpenCode | `AGENTS.md` (native) | — |
+| Antigravity | `AGENTS.md` (native) | — |
+| Aider | `--read AGENTS.md` | `.aider.conf.yml` (`read: AGENTS.md`) |
+
+One-liners:
+
+```bash
+claude "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-example.json and report total, grade, weakest item"
+gemini -p "Follow AGENTS.md: run scripts/scorecard.py on templates/metrics-example.json and report total, grade, weakest item"
+aider --read AGENTS.md        # or rely on .aider.conf.yml
+```
+
+For Copilot, Cursor, Windsurf, Cline, OpenCode and Antigravity, just open the repo and ask: "Follow AGENTS.md and score templates/metrics-example.json".
+
+Popularity reference (Dec 2026): the Stack Overflow 2026 developer survey lists Claude Code (66%) and GitHub Copilot (59%) as the most-used AI coding agents, with Cursor, Codex CLI, Gemini CLI, Windsurf and Cline also widely used.
+
 ## Input fields
 
 See `templates/metrics-template.json`. Input-integrity (GIGO) fields: `costs_included` (must be true, else veto), `roundtrip_cost_pct` (round-trip cost %, informational), `fill_rule` (next_open / next_close; same_close = look-ahead veto), `lookahead_checked` (must be true), `params_frozen` (false = warning note). Key fields: `backtest_years` (backtest length in years; <1 = veto), `excess_return_pp` (excess annualized return, percentage points), `expectancy_r` (expectancy per trade, in R), `profit_factor`, `max_drawdown_pct`, `drawdown_duration_months`, `worst_month_pct`, `max_losing_streak`, `sharpe`, `sortino`, `calmar`, `trades`, `t_stat` (legacy; not scored since v1.1), `trials_k` (number of strategy variants tried — used for DSR), `dsr` (Deflated Sharpe Ratio, 0–1), `sqn` (System Quality Number), `pbo` (Probability of Backtest Overfitting, 0–1), `robust_without_top3` (yes / partial / no), `has_oos`, `walk_forward_positive_ratio` (0–1), `wfe` (Walk-Forward Efficiency, 0–1), `param_sensitivity` (low / medium / high — or a number: % performance change under a ±20% parameter shift), `cost_stress` (2x / 1.5x / none), `regimes` (all / some / none), `monte_carlo` (pass / weak / none), `rules_clear`, `known_bias`, plus informational `turnover_pm` and `capacity_usdt` (not scored).
+
+## What changed in v1.4
+
+- Added usage instructions for other common AI agents (Claude Code, GitHub Copilot, Cursor, Gemini CLI, Windsurf, Cline/Roo Code, OpenCode, Antigravity, Aider).
+- Added tiny adapter files so they pick up `AGENTS.md` automatically: `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules/scorecard.mdc`, `.aider.conf.yml`.
+- Scoring, weights, anchors and grades unchanged.
 
 ## What changed in v1.3
 
