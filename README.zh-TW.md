@@ -2,7 +2,7 @@
 
 # Trading Strategy Scorecard
 
-通用交易策略評比表：**7 條否決條款 + 五層 100 分制（v1.2）**，任何策略（趨勢、網格、套利、AI、存幣）都能用同一張表打分、排名、分級。v1.2 為連續評分版：數值指標以錨點分段線性內插、取小數 1 位，並提供子等級（A+ 到 D）。
+通用交易策略評比表：**否決條款 + GIGO 誠實性檢查 + 五層 100 分制（v1.3）**，任何策略（趨勢、網格、套利、AI、存幣）都能用同一張表打分、排名、分級。v1.2 起為連續評分版（錨點線性內插、1 位小數、子等級 A+ 到 D）；v1.3 加入 GIGO 輸入誠實性檢查與算術一致性檢查。
 
 這個 repo 同時是一個 [Hermes Agent](https://github.com/NousResearch/hermes-agent) skill：`SKILL.md` 在根目錄，clone 進 skills 目錄即可用。
 
@@ -13,7 +13,7 @@
 - `SKILL.md` — Hermes Agent skill 入口
 - `AGENTS.md` — 給 Codex（OpenAI Codex CLI）與其他 agent 的使用說明
 - `references/scorecard.md` — 完整評分規則、錨點表、公式與來源（繁體中文）
-- `scripts/scorecard.py` — 輸入 JSON → 輸出逐項分數（1 位小數）、各層小計、總分、等級（stdlib Python，無依賴）
+- `scripts/scorecard.py` — 輸入 JSON → 輸出逐項分數（1 位小數）、各層小計、總分、等級；含 v1.3 GIGO 輸入稽核（stdlib Python，無依賴）
 - `templates/metrics-template.json` — 空白輸入欄位
 - `templates/metrics-example.json` — 示範輸入（60.4 分 C 級）
 - `examples/example-metrics.json` — 同示範檔
@@ -62,7 +62,8 @@ python scripts/scorecard.py templates/metrics-example.json
 輸出：
 
 ```
-策略: 4H breakout demo v1.2 (60.4 pts, grade C)
+策略: 4H breakout demo v1.3 (60.4 pts, grade C)
+稽核: PASS（含成本、下一根成交、look-ahead 已檢查）
 ...
 ---
 A 層: 9.5/18
@@ -97,7 +98,15 @@ codex exec "照 AGENTS.md 的規則，用 scripts/scorecard.py 評分 templates/
 
 ## 輸入欄位
 
-見 `templates/metrics-template.json`。重點欄位：`backtest_years`（回測年數，<1 否決）、`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`（v1.0 遺留，v1.1 起不計分）、`trials_k`（試過的策略變體數，算 DSR 用）、`dsr`（Deflated Sharpe Ratio，0–1）、`sqn`（System Quality Number）、`pbo`（回測過擬合機率，0–1）、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`wfe`（Walk-Forward Efficiency，0–1）、`param_sensitivity`（low / medium / high，或填數字：±20% 參數變動的績效變化 %）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`，另有資訊欄 `turnover_pm`、`capacity_usdt`（不計分）。
+見 `templates/metrics-template.json`。GIGO 稽核欄位：`costs_included`（必須 true，否則否決）、`roundtrip_cost_pct`（來回成本 %，資訊）、`fill_rule`（next_open / next_close；same_close＝look-ahead 否決）、`lookahead_checked`（必須 true）、`params_frozen`（false＝註記）。重點欄位：`backtest_years`（回測年數，<1 否決）、`excess_return_pp`（超額年化報酬，百分點）、`expectancy_r`（每筆期望值，R）、`profit_factor`、`max_drawdown_pct`、`drawdown_duration_months`、`worst_month_pct`、`max_losing_streak`、`sharpe`、`sortino`、`calmar`、`trades`、`t_stat`（v1.0 遺留，v1.1 起不計分）、`trials_k`（試過的策略變體數，算 DSR 用）、`dsr`（Deflated Sharpe Ratio，0–1）、`sqn`（System Quality Number）、`pbo`（回測過擬合機率，0–1）、`robust_without_top3`（yes / partial / no）、`has_oos`、`walk_forward_positive_ratio`（0–1）、`wfe`（Walk-Forward Efficiency，0–1）、`param_sensitivity`（low / medium / high，或填數字：±20% 參數變動的績效變化 %）、`cost_stress`（2x / 1.5x / none）、`regimes`（all / some / none）、`monte_carlo`（pass / weak / none）、`rules_clear`、`known_bias`，另有資訊欄 `turnover_pm`、`capacity_usdt`（不計分）。
+
+## v1.3 變更
+
+- 新增 GIGO 輸入誠實性檢查：`costs_included`、`fill_rule`（next_open / next_close；same_close 算 look-ahead）、`lookahead_checked`——缺或未過 → 否決、不給分
+- 新增欄位：`roundtrip_cost_pct`（資訊）、`params_frozen`（false → 註記）
+- 新增算術一致性註記：`t_stat` vs |Sharpe|×√年數、Sortino ≥ Sharpe、MaxDD ≥ |最大單月虧損|
+- 稽核通過時輸出多一行「稽核: PASS（含成本、下一根成交、look-ahead 已檢查）」
+- 分數、權重、等級不變（示範仍 60.4、C 級）
 
 ## v1.2 變更
 
