@@ -41,5 +41,15 @@
   "mc_ruin_rate": null,
   "mc_margin_rate": null,
   "execution": {},
-  "trial_sharpes_daily": null
+  "trial_sharpes_daily": null,
+  "risk_control": {
+    "budget_pct": null,
+    "limit_verified": null,
+    "p95_pct": null,
+    "max_pct": null,
+    "early_median_pct": null,
+    "recent_median_pct": null,
+    "current_multiple": null,
+    "scenarios": null
+  }
 }

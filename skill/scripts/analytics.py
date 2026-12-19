@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from itertools import combinations, groupby
 from pathlib import Path
+from resilience import COLUMNS, trade_risk
 
 YEAR = 365.25
 
@@ -154,7 +155,8 @@ def trade_metrics(path,days,capital,maintenance,runs,seed):
         values["regimes"] = "all" if full else "some" if any(sum(g)>0 for g in groups.values()) else "none"
     recent = [x for d,x in zip(dates,p) if (days[-1]-d).days<365]
     loss = -sum(min(x,0) for x in recent)
-    return values,dict(net=sum(p),without_top3=remove(3),without_top1pct=remove(math.ceil(.01*n)),
+    values["risk_control"], risk_details = trade_risk(dates, risk, p, capital)
+    return values,dict(risk_control=risk_details,net=sum(p),without_top3=remove(3),without_top1pct=remove(math.ceil(.01*n)),
                        recent_pf=sum(max(x,0) for x in recent)/loss if loss else None,
                        groups={k:[len(g),sum(g)] for k,g in groups.items()},
                        simulation=sim,runs=runs,seed=seed,maintenance=maintenance)
@@ -260,3 +262,15 @@ def stress(path,net):
         raise ValueError("stress needs positive baseline, cost and parameter reruns")
     return dict(param_sensitivity=max(deltas),
                 cost_stress=next((k for k in ("2x","1.5x") if costs.get(k)),"none"))
+
+def scenario_rows(path):
+    """Read one actual engine rerun per unique kind and multiple."""
+    data = rows(path, COLUMNS)
+    for row in data:
+        for key in ("multiple", "drawdown_pct", "net", "max_risk_pct"):
+            row[key] = number(row[key])
+        row["trades"] = int(row["trades"])
+        if row["capital_shortfall"] not in ("true", "false"):
+            raise ValueError("capital_shortfall expects true or false")
+        row["capital_shortfall"] = row["capital_shortfall"] == "true"
+    return data

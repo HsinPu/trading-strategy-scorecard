@@ -40,8 +40,8 @@ class ScoreTests(unittest.TestCase):
         summary = r["summary"]
         self.assertEqual(summary["overall_score"], round(sum(r["layers"].values()), 1))
         self.assertEqual(summary["max_score"], 100)
-        self.assertEqual(summary["quality_grade"], "C")
-        self.assertEqual(summary["confidence"], 75.3)
+        self.assertEqual(summary["quality_grade"], "C+")
+        self.assertEqual(summary["confidence"], 76.0)
         self.assertEqual(summary["live_decision"], "not_ready")
         self.assertEqual(summary["execution"], dict(
             score=6, max_score=10, passed=["capital", "gap", "liquidity", "data_gap"],
@@ -49,10 +49,10 @@ class ScoreTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "scripts/scorecard.py",
                                str(self.sample), str(self.sample)], cwd=SKILL,
                               capture_output=True, encoding="utf-8", check=True)
-        self.assertEqual(proc.stdout.count("整體得分  60.4/100"), 2)
+        self.assertEqual(proc.stdout.count("整體得分  63.0/100"), 2)
         self.assertEqual(proc.stdout.count("能否實盤"), 2)
         tail = proc.stdout.split("整體評估")[-1]
-        for text in ("策略品質  C 級", "驗證可信度  75.3/100", "交易執行  6.0/10",
+        for text in ("策略品質  C+ 級", "驗證可信度  76.0/100", "交易執行  6.0/10",
                      "通過 4/7 項", "成交延遲", "原生平台對帳、模擬交易"):
             self.assertIn(text, tail)
         self.assertIn("目前不宜實盤", tail.strip().splitlines()[-1])
@@ -103,9 +103,9 @@ class ScoreTests(unittest.TestCase):
 
     def test_example(self):
         r=self.run_cli(self.sample)
-        self.assertEqual((r["total"],r["grade"],r["confidence"]),(60.4,"C",75.3))
+        self.assertEqual((r["total"],r["grade"],r["confidence"]),(63.0,"C+",76.0))
         self.assertEqual(r['failed'],["delay"])
-        self.assertEqual(len(r["scores"]),28)
+        self.assertEqual(len(r["scores"]),33)
         self.assertEqual(sum(POINTS.values()),100)
         for key,points in LAYER_MAX.items():
             self.assertEqual(sum(p for k,p in POINTS.items() if k.startswith(key)),points)
@@ -238,6 +238,8 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(r['metrics']['trials_k'],3)
         self.assertEqual(r['metrics']['regimes'],'all')
         self.assertEqual(r['diagnostics']['equity']['rolling']['12']['windows'],13)
+        self.assertEqual(r['metrics']['risk_control']['p95_pct'], .25)
+        self.assertEqual(r['diagnostics']['trades']['risk_control']['window_trades'], 243)
         self.assertEqual(score(r['metrics'])['total'],r['total'])
         logs[1][1] += 1
         self.csv("t", logs)

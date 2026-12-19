@@ -28,7 +28,7 @@
   "wfe": 0.55,
   "param_sensitivity": 14,
   "cost_stress": "2x",
-  "regimes": "all",
+  "regimes": "some",
   "rules_clear": true,
   "known_bias": false,
   "turnover_pm": 2,
@@ -62,5 +62,61 @@
     0.02,
     0.025,
     0.004
-  ]
+  ],
+  "risk_control": {
+    "budget_pct": 2,
+    "limit_verified": true,
+    "p95_pct": 1.2,
+    "max_pct": 1.5,
+    "early_median_pct": 0.8,
+    "recent_median_pct": 1,
+    "current_multiple": 1.2,
+    "scenarios": [
+      {
+        "kind": "volatility",
+        "multiple": 1.5,
+        "drawdown_pct": 23,
+        "net": 8900,
+        "trades": 80,
+        "max_risk_pct": 1.55,
+        "capital_shortfall": false
+      },
+      {
+        "kind": "volatility",
+        "multiple": 2,
+        "drawdown_pct": 24,
+        "net": 5400,
+        "trades": 61,
+        "max_risk_pct": 1.7,
+        "capital_shortfall": false
+      },
+      {
+        "kind": "volatility",
+        "multiple": 3,
+        "drawdown_pct": 28,
+        "net": 2100,
+        "trades": 43,
+        "max_risk_pct": 1.85,
+        "capital_shortfall": false
+      },
+      {
+        "kind": "gap",
+        "multiple": 2,
+        "drawdown_pct": 24,
+        "net": 3100,
+        "trades": 81,
+        "max_risk_pct": 1.75,
+        "capital_shortfall": false
+      },
+      {
+        "kind": "execution",
+        "multiple": 2,
+        "drawdown_pct": 23,
+        "net": 4200,
+        "trades": 76,
+        "max_risk_pct": 1.9,
+        "capital_shortfall": false
+      }
+    ]
+  }
 }

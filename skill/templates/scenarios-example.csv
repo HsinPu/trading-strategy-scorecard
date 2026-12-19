@@ -1,0 +1,6 @@
+kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall
+volatility,1.5,23,8900,80,1.55,false
+volatility,2,24,5400,61,1.7,false
+volatility,3,28,2100,43,1.85,false
+gap,2,24,3100,81,1.75,false
+execution,2,23,4200,76,1.9,false

@@ -1,9 +1,10 @@
-"""Trading Strategy Scorecard v2.1.2. Pure scoring functions."""
+"""Trading Strategy Scorecard v3.0.0. Pure scoring functions."""
 import math
+from resilience import LABELS, assess, shortfalls, validate_risk
 from anchors import ANCHORS, _interp
 
-VERSION = "2.1.2"
-LAYER_MAX = dict(A=15, B=25, C=15, D=15, E=20, F=10)
+VERSION = "3.0.0"
+LAYER_MAX = dict(A=12, B=20, C=10, D=13, E=20, F=10, G=15)
 PROFILES = {
     "generic": "capital,gap,delay,liquidity,data_gap,native,paper",
     "stocks": "cash_limit,corporate_actions,delay,liquidity,survivorship,native,paper",
@@ -31,9 +32,9 @@ ENUM = {
 }
 
 GRADES = [(93, "A+"), (85, "A"), (78, "B+"), (70, "B"), (62, "C+"), (55, "C"), (0, "D")]
-POINTS = dict(A1=7, A2=5, A3=3, B1=10, B2=5, B3=5, B4=5, C1=6, C2=5, C3=4,
-              D1=3, D2=4, D3=2, D4=3, D5=3, E1=4, E2=3, E3=4, E4=3, E5=3, E6=3,
-              F1=2, F2=2, F3=2, F4=1, F5=1, F6=1, F7=1)
+POINTS = dict(A1=5, A2=4, A3=3, B1=8, B2=4, B3=4, B4=4, C1=4, C2=3, C3=3,
+              D1=2, D2=3, D3=2, D4=3, D5=3, E1=4, E2=3, E3=4, E4=3, E5=3, E6=3,
+              F1=2, F2=2, F3=2, F4=1, F5=1, F6=1, F7=1, G1=4, G2=3, G3=3, G4=3, G5=2)
 FIELDS = ("excess_return_pp expectancy_r profit_factor max_drawdown_pct "
           "drawdown_duration_months worst_month_pct max_losing_streak sharpe sortino calmar "
           "trades dsr sqn robust_without_top3 pbo walk_forward_positive_ratio wfe "
@@ -43,7 +44,8 @@ FIELDS = ("excess_return_pp expectancy_r profit_factor max_drawdown_pct "
 def validate(m):
     if not isinstance(m, dict):
         raise ValueError("expected a JSON object")
-    allowed = set(CHECKS) | set(REQUIRED+OPTIONAL) | set(ENUM) | {"name", "execution", "fill_details", "trial_sharpes_daily"}
+    validate_risk(m.get("risk_control"))
+    allowed = {"risk_control"} | set(CHECKS) | set(REQUIRED+OPTIONAL) | set(ENUM) | {"name", "execution", "fill_details", "trial_sharpes_daily"}
     extra = set(m)-allowed
     if extra:
         raise ValueError(f"unknown keys {sorted(extra)}")
@@ -132,12 +134,17 @@ def summarize(result, validation):
     return dict(overall_score=result["total"], max_score=sum(LAYER_MAX.values()),
                 quality_grade=result["grade"], raw_grade=result["raw_grade"],
                 confidence=result["confidence"], execution=execution,
+                resilience=dict(score=result["layers"]["G"], max_score=LAYER_MAX["G"],
+                                **result["resilience"]),
                 validation=validation, readiness=result["readiness"],
                 live_decision=decision)
 
 
 def _score(m, unreconciled_pnl):
     validate(m)
+    shortfall = shortfalls(m)
+    if shortfall:
+        return dict(status="veto", veto=["capital shortfall: " + x for x in shortfall])
     audit = list(CHECKS)+["profile", "validation", "fill_rule"]
     if m.get("fill_rule") == "mixed_next_bar":
         audit.append("fill_details")
@@ -191,10 +198,17 @@ def _score(m, unreconciled_pnl):
         ratios["E6"] *= .5 + sum(weight * max(0,1-m[k]/limit) for k,weight,limit in [
             ("mc_dd99_pct",.2,100),("mc_loss_rate",.1,.2),("mc_ruin_rate",.1,.05),
             ("mc_margin_rate",.1,.1)] if m.get(k) is not None)
+    risk_ratios, report, caps, warnings = assess(m)
+    labels.update(zip(risk_ratios, LABELS))
+    ratios.update(risk_ratios)
+    missing.extend(report["missing"])
+    notes.extend(warnings)
     scores = {k:round(v*POINTS[k]+1e-10,1) for k,v in ratios.items()}
     layers = {l:round(sum(v for k,v in scores.items() if k[0]==l),1) for l in LAYER_MAX}
     total = round(sum(layers.values()),1)
-    caps = {}
+    if layers["G"] < 12:
+        caps["G below 12/15"] = "B+"
+        report["revalidation_required"] = True
     if m["validation"] == "historical":
         caps["historical only"] = "B+"
     if not m["params_frozen"]:
@@ -231,7 +245,8 @@ def _score(m, unreconciled_pnl):
     evidence = ["dsr","pbo","sqn","trials_k","wfe","walk_forward_positive_ratio",
                 "param_sensitivity","cost_stress","regimes","robust_without_top3",
                 "mc_dd95_pct","mc_dd99_pct","mc_loss_rate","mc_ruin_rate","mc_margin_rate"]
-    confidence = (40*sum(m.get(k) is not None for k in evidence)/len(evidence)
+    confidence = (30*sum(m.get(k) is not None for k in evidence)/len(evidence)
+                  + 10*(11-len(report["missing"]))/11
                   + 20*sum(ex.get(k) is not None for k in keys)/len(keys)
                   + 10*m["params_frozen"] + min(10,m["trades"]/10)
                   + {"historical":5,"untouched":15,"forward":20}[m["validation"]])
@@ -243,4 +258,4 @@ def _score(m, unreconciled_pnl):
                 raw_grade=raw,grade=final,confidence=round(confidence,1),readiness=ready,
                 caps=caps,notes=notes,missing=missing,failed=failed,weakest=weakest,
                 weakest_item=labels[min(ratios,key=ratios.get)],layers=layers,scores=scores,
-                labels=labels)
+                labels=labels, resilience=report)

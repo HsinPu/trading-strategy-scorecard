@@ -6,4 +6,6 @@
 - Use only synthetic fixtures for public tests. Preserve the MIT notice.
 - The English and Traditional Chinese READMEs cover the same workflow. A passing CLI test alone does not detect missing tables or outdated migration instructions in one language.
 
-- v2.1.0 derives the closing decision after P&L reconciliation. A high grade or full coverage can coexist with a failed execution check. Keep the six-layer total unchanged and test the JSON and text conclusions together.
+- v2.1.0 derives the closing decision after P&L reconciliation. A high grade or full coverage can coexist with a failed execution check. For v2, keep the six-layer total unchanged and test the JSON and text conclusions together.
+
+- v3.0.0 uses seven layers. CSV trade risk uses opening capital. Supplied scenario rows replace the complete JSON array. Distinguish inactive, missing, adverse and insolvent scenarios. First observed crossings can occur before larger multiples recover. Recompute earlier reports under one version before comparing.

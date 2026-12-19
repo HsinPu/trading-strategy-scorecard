@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from analytics import equity_metrics, trade_metrics, selection, stress, walk
+from analytics import equity_metrics, trade_metrics, selection, stress, walk, scenario_rows
 from model import VERSION, LAYER_MAX, POINTS, PROFILES, score, validate
 
 
@@ -23,6 +23,10 @@ def evaluate(path, args):
     m = json.loads(Path(path).read_text(encoding="utf-8-sig"),object_pairs_hook=strict_object)
     validate(m)
     audit = {}
+    if args.scenarios:
+        m["risk_control"] = dict(m.get("risk_control") or {}, scenarios=scenario_rows(args.scenarios))
+    audit["risk_sources"] = dict(distribution="trades" if args.trades else "settings",
+                                 scenarios="csv" if args.scenarios else "settings")
     if args.equity:
         if args.benchmark_pp is None:
             raise ValueError("specify --benchmark-pp for equity mode")
@@ -33,6 +37,7 @@ def evaluate(path, args):
             raise ValueError("maintenance must be below opening capital")
         if args.trades:
             values,audit["trades"] = trade_metrics(args.trades,days,e[0],args.maintenance,args.runs,args.seed)
+            values["risk_control"] = {**(m.get("risk_control") or {}), **values["risk_control"]}
             m.update(values)
             audit["unreconciled_pnl"] = details["net"]-audit["trades"]["net"]
         if args.candidates:
@@ -63,6 +68,7 @@ CHECK_NAMES = {
 def conclusion(r):
     s = r["summary"]
     ex = s["execution"]
+    g = s["resilience"]
     passed = len(ex["passed"])
     count = passed + len(ex["failed"]) + len(ex["missing"])
     lines = [
@@ -70,6 +76,7 @@ def conclusion(r):
         f"整體得分  {s['overall_score']:.1f}/{s['max_score']}",
         f"策略品質  {s['quality_grade']} 級（原始等級 {s['raw_grade']}）",
         f"驗證可信度  {s['confidence']:.1f}/100（證據覆蓋程度）",
+        f"風險壓測  {g['score']:.1f}/{g['max_score']}（G 層）",
         f"交易執行  {ex['score']:.1f}/{ex['max_score']}（通過 {passed}/{count} 項）",
     ]
     for key, label in (("failed", "未通過"), ("missing", "待補證據")):
@@ -106,6 +113,20 @@ def render(r):
         for k,v in r["scores"].items():
             if k.startswith(layer):
                 lines.append(f"  {k} {r['labels'][k]}  {v:.1f}/{POINTS[k]}")
+    g = r["resilience"]
+    lines.append("波動壓測有效倍數  " + (", ".join(f"{x:g}x" for x in g["active_multiples"]) or "缺少有交易的情境"))
+    for d, x in g["first_hit_multiple"].items():
+        state = "未觸及" if g["active_multiples"] else "缺少壓測"
+        lines.append(f"回撤 ≥ {d}%  " + (f"首次觀測於 {x:g}x" if x is not None else state))
+    if g["peak_risk_pct"] is not None:
+        lines.append(f"最大初始風險占本金  {g['peak_risk_pct']:.3f}%")
+    if g["risk_drift"] is not None:
+        lines.append(f"末段／初段風險中位數  {g['risk_drift']:.3f} 倍")
+    if g["current_multiple"] is not None:
+        lines.append(f"目前波動  {g['current_multiple']:g}x" +
+                     ("（超出已測上界）" if g["outside_range"] else ""))
+    if g["revalidation_required"]:
+        lines.append("風險證據需補驗或重測")
     lines.append(f"最弱層 {r['weakest']}  最低項 {r['weakest_item']}")
     if r["caps"]:
         lines.append("評級上限  " + "、".join(f"{k} ({v})" for k, v in r["caps"].items()))
@@ -135,6 +156,7 @@ def main():
     p.add_argument("metrics",nargs="+",help="one JSON file or several versions to compare")
     for flag in ("trades","equity","candidates","folds","stress"):
         p.add_argument("--"+flag,metavar="CSV")
+    p.add_argument("--scenarios", metavar="CSV", help="external volatility, gap and execution reruns")
     p.add_argument("--benchmark-pp",type=float)
     p.add_argument("--maintenance",type=float)
     p.add_argument("--runs",type=int,default=10000)
@@ -143,7 +165,7 @@ def main():
     args=p.parse_args()
     if any(getattr(args,k) is not None for k in ("trades","candidates","folds","stress","benchmark_pp")) and not args.equity:
         p.error("CSV mode requires --equity")
-    if args.equity and len(args.metrics)!=1:
+    if (args.equity or args.scenarios) and len(args.metrics)!=1:
         p.error("evaluate CSV separately before comparison")
     if not 100<=args.runs<=100000 or (args.maintenance is not None and
             (not math.isfinite(args.maintenance) or args.maintenance<=0 or not args.trades)):
