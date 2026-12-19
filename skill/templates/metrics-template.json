@@ -50,6 +50,7 @@
     "early_median_pct": null,
     "recent_median_pct": null,
     "current_multiple": null,
-    "scenarios": null
+    "scenarios": null,
+    "drawdown_capital_pct": null
   }
 }

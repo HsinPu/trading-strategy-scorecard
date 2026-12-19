@@ -40,7 +40,8 @@ The optional `risk_control` object uses percentage points of **opening capital**
 | p95_pct, max_pct | Sort the N initial risks, take rank ceil(0.95N) and the maximum, then divide each by opening capital and multiply by 100. |
 | early_median_pct, recent_median_pct | Median risk percentages in the first and last floor(N/3) trades respectively. Require at least ten trades per window. |
 | current_multiple | Optional positive ratio of current volatility to the predeclared baseline using the same measure and session. Only the upper edge is checked. |
-| scenarios | Array of engine observations with the seven fields below. Each (kind, multiple) pair must be unique. |
+| drawdown_capital_pct | Maximum cash drawdown as a percentage of opening capital. Equity CSV replaces this with the daily value. |
+| scenarios | Array of engine observations with the eight fields below. Each (kind, multiple) pair must be unique. |
 
 With trades and equity, the CLI replaces all four distribution fields. It keeps the declared budget, verification, current ratio and any scenario data. See `diagnostics.trades.risk_control` for actual losses above initial risk, worst realized loss as a percentage of capital and annual distributions. Annual results use the exit year, may be partial and show net after dropping the best one and three trades. The latter is null for fewer than four trades. This fixed-ledger diagnostic does not resimulate replacement fills or add points.
 
@@ -57,6 +58,7 @@ Use one consistent definition per kind. Keep separate grids and reports for othe
 | kind | volatility, gap or execution |
 | multiple | Finite number above 1. Baseline drawdown comes from max_drawdown_pct at 1x. |
 | drawdown_pct | Largest percentage decline from an equity peak to a later trough, nonnegative |
+| drawdown_capital_pct | Scenario maximum cash drawdown as a percentage of opening capital. Legacy seven-column CSVs parse but lack G3 evidence. |
 | net | Net cash P&L after costs |
 | trades | Nonnegative integer count of completed trades |
 | max_risk_pct | Maximum initial risk as a percentage of opening capital, positive when active |
@@ -64,17 +66,25 @@ Use one consistent definition per kind. Keep separate grids and reports for othe
 
 With zero trades, net, drawdown and maximum risk must be zero. Report a confirmed shortfall even if it prevented opening the position. A loss with zero drawdown is invalid.
 
+## Stricter volatility tests in v3.1.0
+
+G2 applies the existing 3% research ceiling to each core scenario independently. Use the lower declared budget if supplied. Equality passes. No budget still means missing evidence. Extra multiples generate warnings for breaches and appear in `volatility_over_limit`.
+
+For G3, include opening capital C in the running equity high H. At each marked equity E, compute both (H−E)/H and (H−E)/C. Take their maxima independently and multiply by 100. They can peak on different dates. The second cannot be smaller. Recompute both when moving from daily to intraday marking. The CLI retains `first_hit_multiple` and adds `first_capital_hit_multiple`.
+
+A threshold hit in either series or missing capital drawdown on an active observation through the checkpoint prevents that G3 point. Both series apply to the 25% and 40% volatility caps and the 30% warning. A decline equal to opening capital can occur while equity remains positive. The veto still requires an actual shortfall or a drawdown of at least 100% relative to the running high.
+
 ## How points are awarded
 
 | Item | Points | Rule |
 | --- | ---: | --- |
 | G1 | 4 | Requires budget, baseline P95 and maximum, and no breach across baseline and scenarios. One each for a verified limit, P95 ≤2%, overall peak risk ≤3% and budget ≤3%. |
-| G2 | 3 | One per core volatility run (1.5x, 2x, 3x) with positive net and at least 20% of the baseline trade count. |
-| G3 | 3 | One each for drawdown strictly below 10% through 1.5x, 20% through 2x and 30% through 3x. Include baseline and all earlier active observations. All core runs through that point must exist and retain at least 20% of baseline trades. |
+| G2 | 3 | One per core volatility run (1.5x, 2x, 3x) with positive net, at least 20% of baseline trades and peak initial risk within the lower of 3% and any declared budget. |
+| G3 | 3 | One each for both drawdown measures strictly below 10% through 1.5x, 20% through 2x and 30% through 3x. Include baseline and all earlier active observations. All core runs through that point must exist and retain at least 20% of baseline trades. |
 | G4 | 3 | 1.5 each for gap and execution. Each kind needs a run ≥2x and every run of that kind must have positive net, at least 20% of baseline trades and drawdown ≤25%. |
 | G5 | 2 | Recent divided by early median risk. Award 2 at ≤1.5, 1 above 1.5 through 2 and 0 above 2 or if missing. |
 
-Extra observations can reveal earlier breaches but add no bonus. F still requires independent execution evidence. The six non-scenario fields excluding current_multiple, three core multiples, gap ≥2x and execution ≥2x supply eleven coverage checks worth ten confidence points in total. Observed failures count toward coverage. A fully absent G contributes zero and caps the grade at B+.
+Extra observations can reveal earlier breaches but add no bonus. F still requires independent execution evidence. The six non-scenario fields excluding current_multiple, three core multiples, gap ≥2x and execution ≥2x plus baseline and three core capital drawdowns supply fifteen coverage checks worth ten confidence points in total. Observed failures count toward coverage. A fully absent G contributes zero and caps the grade at B+.
 
 ## Limits and interpretation
 
@@ -83,11 +93,11 @@ Extra observations can reveal earlier breaches but add no bonus. F still require
 | B+ cap | Missing G evidence, absent or unverified limit, peak initial risk >3%, G below 12 or current volatility above the highest active volatility run (floor 1x) |
 | B cap | Peak initial risk >5% or above budget, or volatility drawdown >25% at any tested multiple above 1 through 2 |
 | C cap | Volatility drawdown >40% at any tested multiple above 1 through 2 |
-| Veto | Any confirmed capital shortfall or drawdown ≥100%. No score. Takes precedence over missing required data. |
+| Veto | Any confirmed capital shortfall or high-water drawdown ≥100%. No score. Takes precedence over missing required data. |
 
 Apply the strictest cap across all layers. Zero trades, fewer than 20% of baseline trades, nonpositive active net, volatility drawdown >30%, gap or execution drawdown >25% and drift >2 trigger warnings. G warnings, missing items or caps require revalidation. With no current reading, outside_range is null.
 
-Example: baseline drawdown is 8%. At 1.5x, 1.75x, 2x, 3x and 5x the drawdowns are 9%, 21%, 17%, 26% and 34%. The first observed 10% and 20% breaches both occur at 1.75x. The first 30% breach is at 5x. With sufficient activity, G3 scores 2/3. The recovery at 2x does not erase the earlier crossing.
+For an example with identical drawdown series, baseline drawdown is 8%. At 1.5x, 1.75x, 2x, 3x and 5x the drawdowns are 9%, 21%, 17%, 26% and 34%. The first observed 10% and 20% breaches both occur at 1.75x. The first 30% breach is at 5x. With sufficient activity, G3 scores 2/3. The recovery at 2x does not erase the earlier crossing.
 
 `first_hit_multiple` uses observed points only. A 1 means the baseline already breached. A null means no crossing was seen among active observations. Check `active_multiples`, `inactive`, `low_participation` and `missing`. If the current multiple rises to 6x while active tests end at 5x, extend the grid with frozen rules. No interpolation or extrapolation establishes a safe range.
 

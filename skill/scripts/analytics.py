@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from itertools import combinations, groupby
 from pathlib import Path
-from resilience import COLUMNS, trade_risk
+from resilience import CAPITAL_DD, COLUMNS, trade_risk
 
 YEAR = 365.25
 
@@ -69,6 +69,7 @@ def equity_metrics(path, benchmark):
     months = {str(d)[:7]:v for d,v in zip(days[1:],e[1:])}
     monthly = [b/a-1 for a,b in zip([e[0]]+list(months.values()),months.values())]
     peak, start, dd, length, underwater = e[0],0,0,0,0
+    cash_dd = 0
     for i,v in enumerate(e):
         if v>=peak:
             peak,start = v,i
@@ -76,6 +77,7 @@ def equity_metrics(path, benchmark):
             underwater += 1
             length = max(length,i-start)
             dd = max(dd,1-v/peak)
+            cash_dd = max(cash_dd, peak - v)
     years = len(returns)/YEAR
     growth = (e[-1]/e[0])**(1/years)-1
     downside = math.sqrt(st.fmean(min(r,0)**2 for r in returns))
@@ -88,7 +90,8 @@ def equity_metrics(path, benchmark):
                   sortino=a/downside, calmar=growth/dd)
     return values, dict(**periods(days,e),underwater=underwater/len(returns),
                         start=days[0].isoformat(),end=days[-1].isoformat(),
-                        capital=e[0],net=e[-1]-e[0],benchmark_pp=benchmark),days,e,returns
+                        capital=e[0],net=e[-1]-e[0],benchmark_pp=benchmark,
+                        drawdown_capital_pct=100 * cash_dd / e[0]),days,e,returns
 
 
 def simulate(p, capital, maintenance, block, runs, seed):
@@ -265,8 +268,12 @@ def stress(path,net):
 
 def scenario_rows(path):
     """Read one actual engine rerun per unique kind and multiple."""
-    data = rows(path, COLUMNS)
+    data = rows(path, COLUMNS, extra=True)
+    if set(data[0]).difference(COLUMNS, (CAPITAL_DD,)):
+        raise ValueError("unknown scenario columns")
     for row in data:
+        if CAPITAL_DD in row:
+            row[CAPITAL_DD] = number(row[CAPITAL_DD])
         for key in ("multiple", "drawdown_pct", "net", "max_risk_pct"):
             row[key] = number(row[key])
         row["trades"] = int(row["trades"])

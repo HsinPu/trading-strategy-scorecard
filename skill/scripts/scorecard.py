@@ -32,6 +32,8 @@ def evaluate(path, args):
             raise ValueError("specify --benchmark-pp for equity mode")
         values,details,days,e,returns = equity_metrics(args.equity,args.benchmark_pp)
         audit["equity"]=details
+        m["risk_control"] = dict(m.get("risk_control") or {},
+                                 drawdown_capital_pct=details["drawdown_capital_pct"])
         m.update(values)
         if args.maintenance is not None and args.maintenance >= e[0]:
             raise ValueError("maintenance must be below opening capital")
@@ -115,9 +117,15 @@ def render(r):
                 lines.append(f"  {k} {r['labels'][k]}  {v:.1f}/{POINTS[k]}")
     g = r["resilience"]
     lines.append("波動壓測有效倍數  " + (", ".join(f"{x:g}x" for x in g["active_multiples"]) or "缺少有交易的情境"))
-    for d, x in g["first_hit_multiple"].items():
-        state = "未觸及" if g["active_multiples"] else "缺少壓測"
-        lines.append(f"回撤 ≥ {d}%  " + (f"首次觀測於 {x:g}x" if x is not None else state))
+    lines.append(f"波動情境逐筆風險門檻  {g['volatility_risk_limit_pct']:g}%")
+    if g["volatility_over_limit"]:
+        lines.append("單筆風險超標  " + ", ".join(f"{x:g}x" for x in g["volatility_over_limit"]))
+    for label, key in (("權益高點回撤", "first_hit_multiple"), ("回撤金額占期初本金", "first_capital_hit_multiple")):
+        for d, x in g[key].items():
+            state = "已測點未觸及" if g["active_multiples"] else "缺少壓測"
+            if key == "first_capital_hit_multiple" and g["missing_capital_multiples"]:
+                state = "缺少本金回撤資料"
+            lines.append(f"{label} ≥ {d}%  " + (f"首次觀測於 {x:g}x" if x is not None else state))
     if g["peak_risk_pct"] is not None:
         lines.append(f"最大初始風險占本金  {g['peak_risk_pct']:.3f}%")
     if g["risk_drift"] is not None:

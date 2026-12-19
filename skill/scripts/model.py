@@ -1,9 +1,9 @@
-"""Trading Strategy Scorecard v3.0.0. Pure scoring functions."""
+"""Trading Strategy Scorecard v3.1.0. Pure scoring functions."""
 import math
-from resilience import LABELS, assess, shortfalls, validate_risk
+from resilience import COVERAGE_ITEMS, LABELS, assess, shortfalls, validate_risk
 from anchors import ANCHORS, _interp
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 LAYER_MAX = dict(A=12, B=20, C=10, D=13, E=20, F=10, G=15)
 PROFILES = {
     "generic": "capital,gap,delay,liquidity,data_gap,native,paper",
@@ -246,7 +246,7 @@ def _score(m, unreconciled_pnl):
                 "param_sensitivity","cost_stress","regimes","robust_without_top3",
                 "mc_dd95_pct","mc_dd99_pct","mc_loss_rate","mc_ruin_rate","mc_margin_rate"]
     confidence = (30*sum(m.get(k) is not None for k in evidence)/len(evidence)
-                  + 10*(11-len(report["missing"]))/11
+                  + 10*(COVERAGE_ITEMS-len(report["missing"]))/COVERAGE_ITEMS
                   + 20*sum(ex.get(k) is not None for k in keys)/len(keys)
                   + 10*m["params_frozen"] + min(10,m["trades"]/10)
                   + {"historical":5,"untouched":15,"forward":20}[m["validation"]])

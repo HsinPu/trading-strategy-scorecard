@@ -79,7 +79,8 @@
         "net": 8900,
         "trades": 80,
         "max_risk_pct": 1.55,
-        "capital_shortfall": false
+        "capital_shortfall": false,
+        "drawdown_capital_pct": 24
       },
       {
         "kind": "volatility",
@@ -88,7 +89,8 @@
         "net": 5400,
         "trades": 61,
         "max_risk_pct": 1.7,
-        "capital_shortfall": false
+        "capital_shortfall": false,
+        "drawdown_capital_pct": 25
       },
       {
         "kind": "volatility",
@@ -97,7 +99,8 @@
         "net": 2100,
         "trades": 43,
         "max_risk_pct": 1.85,
-        "capital_shortfall": false
+        "capital_shortfall": false,
+        "drawdown_capital_pct": 29
       },
       {
         "kind": "gap",
@@ -106,7 +109,8 @@
         "net": 3100,
         "trades": 81,
         "max_risk_pct": 1.75,
-        "capital_shortfall": false
+        "capital_shortfall": false,
+        "drawdown_capital_pct": 25
       },
       {
         "kind": "execution",
@@ -115,8 +119,10 @@
         "net": 4200,
         "trades": 76,
         "max_risk_pct": 1.9,
-        "capital_shortfall": false
+        "capital_shortfall": false,
+        "drawdown_capital_pct": 24
       }
-    ]
+    ],
+    "drawdown_capital_pct": 23
   }
 }

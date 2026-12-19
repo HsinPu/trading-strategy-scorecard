@@ -9,6 +9,26 @@ FIELDS = ("budget_pct", "limit_verified", "p95_pct", "max_pct",
 COLUMNS = ("kind", "multiple", "drawdown_pct", "net", "trades", "max_risk_pct",
            "capital_shortfall")
 GRID = (1.5, 2, 3)
+CAPITAL_DD = "drawdown_capital_pct"
+COVERAGE_ITEMS = 6 + len(GRID) + 2 + 1 + len(GRID)
+
+
+def validate_capital_dd(capital):
+    if capital is None:
+        return
+    if not finite(capital) or capital < 0:
+        raise ValueError("drawdown_capital_pct must be finite and nonnegative")
+
+
+def check_drawdowns(peak, capital):
+    # Compare the two maxima only for scoreable cases, after the insolvency veto.
+    if capital is not None and ((peak == 0) != (capital == 0) or capital + 1e-9 < peak):
+        raise ValueError("capital drawdown inconsistent with peak drawdown")
+
+
+def first_hits(path):
+    return {str(d): next((x for x, dd in path if dd is not None and dd >= d), None)
+            for d in (10, 20, 30)}
 
 
 def trade_risk(dates, risks, pnl, capital):
@@ -46,8 +66,9 @@ def finite(v):
 def validate_risk(r):
     if r is None:
         return
-    if not isinstance(r, dict) or set(r).difference(FIELDS):
+    if not isinstance(r, dict) or set(r).difference(FIELDS, (CAPITAL_DD,)):
         raise ValueError("risk_control must be an object with supported keys")
+    validate_capital_dd(r.get(CAPITAL_DD))
     for k in FIELDS:
         v = r.get(k)
         if v is None or k == "scenarios":
@@ -67,12 +88,13 @@ def validate_risk(r):
         raise ValueError("scenarios expects a list")
     seen = set()
     for row in scenarios:
-        if not isinstance(row, dict) or set(row) != set(COLUMNS):
+        if not isinstance(row, dict) or set(row) - {CAPITAL_DD} != set(COLUMNS):
             raise ValueError(f"scenario requires {COLUMNS}")
         if row["kind"] not in ("volatility", "gap", "execution"):
             raise ValueError("unknown scenario kind")
         if any(not finite(row[k]) for k in COLUMNS[1:-1]):
             raise ValueError("scenario requires finite numbers")
+        validate_capital_dd(row.get(CAPITAL_DD))
         key = row["kind"], row["multiple"]
         if key in seen or row["multiple"] <= 1:
             raise ValueError("use distinct (kind, multiple) with multiple > 1")
@@ -98,6 +120,9 @@ def shortfalls(m):
 def assess(m):
     r = m.get("risk_control") or {}
     scenarios = r.get("scenarios") or []
+    check_drawdowns(m["max_drawdown_pct"], r.get(CAPITAL_DD))
+    for s in scenarios:
+        check_drawdowns(s["drawdown_pct"], s.get(CAPITAL_DD))
     grid = {s["multiple"]: s for s in scenarios if s["kind"] == "volatility"}
     missing, notes, caps = [], [], {}
     for k in FIELDS[:6]:
@@ -116,7 +141,8 @@ def assess(m):
     if thin:
         notes.append("Below 20% of baseline trade count: " + ", ".join(thin))
     adverse = [f"{s['kind']}@{s['multiple']:g}x" for s in scenarios if s["trades"] and
-               (s["net"] <= 0 or s["drawdown_pct"] > (30 if s["kind"] == "volatility" else 25))]
+               (s["net"] <= 0 or (max(s["drawdown_pct"], s.get(CAPITAL_DD) or 0) > 30
+                if s["kind"] == "volatility" else s["drawdown_pct"] > 25))]
     if adverse:
         notes.append("Nonpositive net or excessive stress drawdown: " + ", ".join(adverse))
     budget = r.get("budget_pct")
@@ -138,18 +164,38 @@ def assess(m):
     def profitable(s):
         return int(5 * s["trades"] >= m["trades"] and s["net"] > 0)
 
-    g2 = sum(profitable(grid[x]) for x in GRID if x in grid) / len(GRID)
-    # Keep the first observed crossing. No interpolation or monotonicity assumption.
+    # G2 scores each core rerun independently. A larger user budget never relaxes 3%.
+    limit = min(3, budget) if budget is not None else 3
+    over = sorted(x for x in active if grid[x]["max_risk_pct"] > limit)
+    if over:
+        notes.append(f"Initial risk above {limit:g}% at " + ", ".join(f"{x:g}x" for x in over))
+    g2 = sum(profitable(grid[x]) for x in GRID if x in grid and x not in over) / len(GRID)
+
+    # G3 requires both drawdown series. Preserve the original high-water diagnostics.
     path = [(1, m["max_drawdown_pct"])] + [(x, grid[x]["drawdown_pct"]) for x in active]
-    first = {str(d): next((x for x, dd in path if dd >= d), None) for d in (10, 20, 30)}
-    g3 = sum(all(x in active and 5 * grid[x]["trades"] >= m["trades"]
-                 for x in GRID if x <= stop)
-             and (first[str(d)] is None or first[str(d)] > stop)
-             for d, stop in zip((10, 20, 30), GRID)) / 3
+    cash_path = [(1, r.get(CAPITAL_DD))] + [(x, grid[x].get(CAPITAL_DD)) for x in active]
+    first, cash_first = first_hits(path), first_hits(cash_path)
+    if r.get(CAPITAL_DD) is None:
+        missing.append("risk_control." + CAPITAL_DD)
+    for x in GRID:
+        if grid.get(x, {}).get(CAPITAL_DD) is None:
+            missing.append(f"volatility@{x}x.{CAPITAL_DD}")
+    unknown = [x for x, dd in cash_path if dd is None]
+    if any(x != 1 and x not in GRID for x in unknown):
+        notes.append("Additional volatility observations lack capital drawdown.")
+    g3 = 0
+    for d, stop in zip(("10", "20", "30"), GRID):
+        complete = all(x in active and 5 * grid[x]["trades"] >= m["trades"]
+                       for x in GRID if x <= stop)
+        below = all(hits[d] is None or hits[d] > stop for hits in (first, cash_first))
+        if complete and below and not any(x <= stop for x in unknown):
+            g3 += 1
+    g3 /= len(GRID)
     for x, s in grid.items():
-        if x <= 2 and s["drawdown_pct"] > 25:
+        worst = max(s["drawdown_pct"], s.get(CAPITAL_DD) or 0)
+        if x <= 2 and worst > 25:
             caps["volatility <= 2x drawdown > 25%"] = "B"
-        if x <= 2 and s["drawdown_pct"] > 40:
+        if x <= 2 and worst > 40:
             caps["volatility <= 2x drawdown > 40%"] = "C"
     for k in ("gap", "execution"):
         if not any(s["kind"] == k and s["multiple"] >= 2 for s in scenarios):
@@ -176,7 +222,9 @@ def assess(m):
     if missing:
         caps["stress evidence incomplete"] = "B+"
     ratios = dict(G1=g1, G2=g2, G3=g3, G4=g4, G5=g5)
-    report = dict(first_hit_multiple=first, tested_multiples=sorted(grid),
+    report = dict(first_hit_multiple=first, first_capital_hit_multiple=cash_first,
+                  missing_capital_multiples=unknown, volatility_risk_limit_pct=limit,
+                  volatility_over_limit=over, tested_multiples=sorted(grid),
                   active_multiples=active, inactive=inactive, low_participation=thin,
                   adverse=adverse, risk_drift=drift, peak_risk_pct=peak or None,
                   budget_breached=breach if budget and (r.get("max_pct") or breach) else None,

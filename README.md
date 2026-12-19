@@ -2,12 +2,12 @@
 
 English · [繁體中文](README.zh-TW.md)
 
-**v3.0.0** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
+**v3.1.0** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
 
 ## Quick start
 
 ```sh
-git clone https://github.com/HsinPu/trading-strategy-scorecard.git
+git clone --branch v3.1.0 --depth 1 https://github.com/HsinPu/trading-strategy-scorecard.git
 cd trading-strategy-scorecard
 python -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
@@ -16,27 +16,60 @@ The synthetic example scores **63.0/100 (C+)** for quality and **76.0/100** for 
 
 Copy the [blank template](skill/templates/metrics-template.json) to `settings.json`. Confirm fees and slippage, fill rules, parameter freezing, look-ahead checks and out-of-sample evidence. Leave unknowns as `null`. See the [rules, formulas and sources](skill/references/scorecard.md) and [skill instructions](skill/SKILL.md).
 
-## What's new in v3.0.0 and migration
+## What changes in v3.1.0
 
-Historical drawdown covers the path already observed. v3 checks whether initial risk grows with volatility and reports the first tested multiples reaching 10%, 20% and 30% drawdown. Extend tests beyond 3x when needed. The tool makes no safety claim about untested conditions.
+A profitable stress test can still expose more capital than the strategy allows. v3.1.0 checks **initial risk at each volatility level** and **how much of the starting capital a drawdown consumes**. The seven weights and the 100-point scale stay the same. [Version history](CHANGELOG.md) · [Layer G guide](skill/references/resilience.en.md)
 
-| Layer G | Points | Evidence |
+| Layer G | Points | What earns credit |
 | --- | ---: | --- |
-| G1 Initial risk | 4 | Predeclared budget, verified limit, P95 and peak across baseline and stress |
-| G2 Volatility adaptation | 3 | Net results and trade counts at 1.5x, 2x and 3x |
-| G3 Reverse stress | 3 | First observed drawdown crossings including baseline and extra observations |
-| G4 Gaps and execution | 3 | Separate gap and execution shocks at 2x or above |
-| G5 Risk drift | 2 | Median initial risk in the last versus first third of trades |
+| G1 Initial risk | 4 | Check the declared limit, its enforcement, P95 and peak risk. A breach of the declared budget zeros G1. |
+| G2 Volatility | 3 | One point each at 1.5×, 2× and 3×. Require positive net after costs, at least 20% of the baseline trade count and maximum initial risk within the limit. |
+| G3 Drawdown thresholds | 3 | One point each for keeping both drawdowns below 10% through 1.5×, 20% through 2× and 30% through 3×. |
+| G4 Gaps and execution | 3 | Test each kind independently at 2× or higher. Each kind earns 1.5 if all its runs meet the profit, activity and peak drawdown rules. |
+| G5 Risk drift | 2 | Compare median initial risk in the last and first thirds. Earn 2 for a ratio ≤1.5, 1 for a ratio above 1.5 through 2 and 0 above 2. |
 
-Start with the [blank scenario CSV](skill/templates/scenarios-template.csv). Rerun the original engine with changed market or execution inputs. Omit untested scenarios. Do not multiply historical P&L. The command below uses synthetic data only. See the [G guide](skill/references/resilience.en.md) for formulas, input contracts, revalidation and interpretation.
+### When does a profitable run lose points?
+
+**G2** uses the lower of the predeclared per-trade budget and 3% of opening capital. Equality passes. Without a budget, 3% still applies to G2 and the budget remains missing in G1. For example, with 150 baseline trades and a 2% budget, a profitable 2× run needs at least 30 trades and a peak initial risk of 2% or less. Other multiples help locate breaches but earn no extra G2 points.
+
+**G3** uses opening capital `C`, marked equity `E` and running high `H` including `C`. Compute each percentage at every mark, then take each maximum independently.
+
+| Measurement | Formula | Equity path 100 → 80 → 200 → 170 |
+| --- | --- | --- |
+| Peak drawdown | `max(100 × (H − E) / H)` | 20% on the first decline |
+| Capital drawdown | `max(100 × (H − E) / C)` | 30% on the second decline |
+
+A threshold counts as reached at equality. Include 1× and every earlier active observation, even an extra run at 1.75×. A later recovery cannot undo a breach. Each point requires every core run through its endpoint to have at least 20% of baseline trades and both drawdowns to be known along the observed path. Inspect inactive and thin runs separately.
+
+### Try the same profitable run under higher risk
+
+Both commands use synthetic data. The [second CSV](examples/volatility-stress.csv) changes just two values in the 2× volatility row. Peak initial risk rises from 1.7% to 2.1% against a 2% budget. Capital drawdown rises from 25% to 30%. Peak drawdown stays at 24%, net profit at 5,400 and trade count at 61.
 
 ```sh
 python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios skill/templates/scenarios-example.csv --json
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/volatility-stress.csv --json
 ```
 
-The demo scores 13/15 for G. Baseline drawdown is already 22%, so the 10 and 20 entries of `summary.resilience.first_hit_multiple` are 1. The 30 entry is null. Check missing tests, activity and range before interpreting a null. Supply `risk_control.current_multiple` to flag a current reading beyond the active test range. The skill does not monitor markets.
+| v3.1.0 example | G1 | G2 | G3 | G4 | G5 | G total | Quality | Coverage |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| Standard | 4 | 3 | 1 | 3 | 2 | 13/15 | 63.0/100 · C+ | 76.0/100 |
+| Higher risk at 2× | 0 | 2 | 0 | 3 | 2 | 7/15 | 57.0/100 · C | 76.0/100 |
 
-v2 settings still load. With no G evidence the layer scores zero, the total cannot exceed 85 and the grade is capped at B+. Archive the original reports and rerun comparisons under v3. Evidence coverage allocates 30 to statistics and robustness, 10 to G, 20 to execution, 10 to freezing, 10 to sample size and 20 to validation type. See the [changelog](CHANGELOG.md).
+The budget breach costs four G1 points and one G2 point. Both runs start above 10% and 20% drawdown. Only the second reaches 30% of opening capital, losing the remaining G3 point. The same checks were supplied in both cases, so coverage stays constant. The six-point difference compares two inputs under v3.1.0. Changing only the scoring version on the higher-risk example costs **two points**, from 59.0 under v3.0.0 to 57.0.
+
+### Read the JSON and decide what to retest
+
+Inspect `summary.resilience`. For the higher-risk example, `volatility_risk_limit_pct` is 2 and `volatility_over_limit` is `[2]`. At the `"30"` threshold, `first_hit_multiple` is `null` while `first_capital_hit_multiple` is 2. A 1 means the baseline already crossed. A `null` means no crossing was observed. Check `missing`, `missing_capital_multiples`, `inactive` and `low_participation` before interpreting it.
+
+Supply `risk_control.current_multiple` using the same volatility measure and reference window as the tests. If it reaches 4× while the highest active run is 3×, `outside_range` and `revalidation_required` become true and the grade is capped at B+. Extend the grid in the original engine with frozen rules and inspect the new results. The skill reads supplied observations only. It cannot establish a safe range beyond them.
+
+## Upgrade from v3.0.0 or v2
+
+1. Keep the original report with its version. Match the evaluation period, opening capital, costs, order rules and equity sampling frequency across reruns. Start with the [blank metrics](skill/templates/metrics-template.json) and [scenario CSV](skill/templates/scenarios-template.csv).
+2. Set baseline `max_drawdown_pct` and `risk_control.drawdown_capital_pct`. With `--equity` both come from daily equity. Daily marks may miss intraday losses. Recompute both at the same frequency for each scenario. Enter 2 for 2%.
+3. Rerun signals, orders, stops, costs and equity using stressed inputs. Add `drawdown_capital_pct` to each row. Leave untested runs out. Scaling historical P&L cannot reproduce the new trades. `--scenarios` replaces the entire embedded list. `--stress` still handles cost and parameter tests.
+4. Older JSON and seven-column CSV files load. Missing capital drawdowns withhold affected G3 points. If the eighth column is present, each row needs a number. Capital drawdown must be at least peak drawdown, and both must be zero together. Use the original equity path to recover missing values.
+5. Compare candidates under one version. G contributes 10 of 100 coverage points across 15 checks, including the baseline and three core capital drawdowns. With no G evidence, G scores zero, the total cannot exceed 85 and the grade is capped at B+.
 
 ## Final assessment
 
@@ -68,7 +101,7 @@ The first command uses a zero-return benchmark. Except for standalone scenario i
 | `candidates.csv` | `date` + one column per trial | Decimal daily returns including the target, aligned with equity returns |
 | `folds.csv` | `train_end,start,end,is_cagr,oos_cagr` | Chronological non-overlapping test windows and decimal annualized returns |
 | `stress.csv` | `kind,variant,net,pf` | Parameter and cost reruns from the original engine, net cash P&L and profit factor |
-| `scenarios.csv` | `kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall` | Independent volatility, gap and execution reruns |
+| `scenarios.csv` | `kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct` | Independent volatility, gap and execution reruns |
 
 With the relevant inputs, JSON output includes rolling 3/6/12/24-month results, profit concentration, bootstrap results for 1/5/10-trade blocks, DSR, PBO across four CSCV partitions and WFE. With `--trades`, use `--maintenance` for a fixed maintenance amount above zero and below opening capital. Daily marks miss intraday drawdowns. Closed trades alone cannot reproduce new fills.
 
@@ -88,19 +121,19 @@ Choose a `profile` for the execution checklist. Options are general (`generic`),
 | F · Execution evidence | 10 |
 | G · Capital risk and stress tests | 15 |
 
-| Raw grade | A+ | A | B+ | Historical only, missing DSR or PBO, incomplete G, G below 12, unverified limit, peak risk >3% or current volatility above the active range |
-| B | Unfrozen, fewer than 100 trades, PBO ≥50%, peak risk over budget or >5%, or drawdown >25% at a volatility multiple in (1, 2] |
-| C | Failed capital check, simulated ruin ≥5% or drawdown >40% at a volatility multiple in (1, 2] |
+| Raw grade | A+ | A | B+ | B | C+ | C | D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Minimum points | 93 | 85 | 78 | 70 | 62 | 55 | 0 |
 
-Any scenario with a capital shortfall or drawdown ≥100% vetoes the score.
+The strictest applicable grade limit applies without changing the numeric score. These research defaults have no cross-market calibration. The two volatility limits below use the worse of the two drawdowns at any tested volatility multiple above 1× through 2×, including extra observations.
 
-The strictest applicable cap limits the final grade without changing the score. Weights and caps are research defaults without cross-market calibration.
-
-| Maximum grade | Any one condition triggers the cap |
+| Maximum grade | Any one condition triggers the limit |
 | --- | --- |
-| B+ | Historical validation only, missing DSR or missing PBO |
-| B | Parameters not frozen, fewer than 100 trades or PBO ≥ 50% |
-| C | Failed capital check or simulated ruin rate ≥ 5% |
+| B+ | Historical validation only, missing DSR or PBO, missing required G evidence, G below 12/15, unverified risk limit, peak initial risk >3% or current volatility above the highest active test (baseline 1×) |
+| B | Parameters unfrozen, fewer than 100 trades, PBO ≥50%, peak initial risk above the declared budget or >5%, or volatility drawdown >25% in the specified range |
+| C | Failed capital check, simulated ruin rate ≥5% or volatility drawdown >40% in the specified range |
+
+**Scenario veto.** A funding shortfall or peak drawdown ≥100% in any scenario stops scoring. Capital drawdown reaching 100% by itself does not prove insolvency because the equity peak may have risen above opening capital.
 
 ## Sources
 
@@ -135,10 +168,11 @@ Weights, anchors, profiles, grade caps and score thresholds are this project's r
 
 Copy the entire [skill directory](skill) as `trading-strategy-scorecard/` in your agent’s skills directory. For project-local Codex use `.agents/skills/`. Repository adapters follow [AGENTS.md](AGENTS.md). Include the [MIT license](LICENSE) when redistributing.
 
-Run the tests from the repository root.
+To upgrade an existing installation, replace its packaged files together. Keep personal settings and reports outside the installation folder. Check that [VERSION](VERSION), [skill metadata](skill/SKILL.md) and [the scoring model](skill/scripts/model.py) agree. Run both test suites from the repository root.
 
 ```sh
 python -B -X utf8 -m unittest discover -s tests -v
+python -B -X utf8 -m unittest discover -s skill/tests -v
 ```
 
 Report issues with synthetic inputs and the Python version. Never post account data. For research only.
