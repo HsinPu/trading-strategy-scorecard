@@ -37,7 +37,7 @@ class RiskTests(unittest.TestCase):
         return json.loads(p.stderr if code == 2 else p.stdout)
 
     def test_release(self):
-        self.assertEqual(VERSION, "3.2.0")
+        self.assertEqual(VERSION, "3.3.0")
         self.assertEqual((ROOT / "VERSION").read_text().strip(), VERSION)
         for f in ("README.md", "README.zh-TW.md", "skill/SKILL.md", "skill/references/scorecard.md"):
             self.assertIn(VERSION, (ROOT / f).read_text(encoding="utf8"))
@@ -105,6 +105,42 @@ class RiskTests(unittest.TestCase):
                 parts = [[p for p in links if not p.startswith(("README", "skill/references/resilience"))]
                          for links in parts]
             self.assertEqual(parts[0], parts[1])
+
+    def test_adaptive_readme_example(self):
+        ranges = ROOT / "examples/adaptive-ranges.csv"
+        batch = ROOT / "examples/adaptive-scenarios.csv"
+        expected = (SKILL / "templates/scenarios-adaptive.csv").read_text(encoding="utf8").strip()
+        self.assertEqual(batch.read_text(encoding="utf8").splitlines()[0], expected)
+        with tempfile.TemporaryDirectory() as directory:
+            plan = Path(directory) / "demo-plan.json"
+            cmd = [sys.executable, "-B", "-X", "utf8", "skill/scripts/adaptive.py",
+                   str(ranges), str(plan), "--extra", "4"]
+            plan_id = subprocess.check_output(cmd, cwd=ROOT, encoding="utf8").strip()
+            schedule = json.loads(plan.read_text(encoding="utf8"))
+            self.assertEqual(plan_id, schedule["plan_id"])
+            self.assertEqual(schedule["levels"], [1.5, 2, 3, 4, 5, 10])
+            self.assertEqual([s["factors"][2] for s in schedule["sessions"][-2:]], [2, 5])
+            result = self.run_cli(self.sample, "--scenarios", batch, "--volatility-plan", plan)
+            g = result["summary"]["resilience"]
+            labels = g["volatility_schedule"]
+            self.assertEqual(labels["mode"], "adaptive")
+            self.assertEqual(labels["range_limit"], 5.5)
+            self.assertEqual(labels["levels"][-1],
+                             dict(level=10, minimum=5.5, median=10, maximum=19))
+            for session in ("day", "night"):
+                self.assertEqual(labels["groups"][session], dict(warmup=65, adaptive=1, zero_range=0))
+            self.assertEqual(g["first_capital_hit_multiple"]["30"], 4)
+            self.assertEqual(g["g3_pass"], [3])
+            self.assertEqual((result["total"], result["grade"], g["score"]), (62.6, "C+", 12.6))
+            self.assertEqual(result["summary"]["live_decision"], "not_ready")
+            self.run_cli(self.sample, "--scenarios", batch, code=2)
+        for filename in ("README.md", "README.zh-TW.md"):
+            guide = (ROOT / filename).read_text(encoding="utf8")
+            for literal in (expected, "62.6/100", "12.6/15", "start,session,range_points",
+                            "s = min(2, max(0.25, B / R))", "m(t, k) = 1 + (k - 1) * s",
+                            "examples/adaptive-ranges.csv demo-plan.json --extra 4",
+                            "--scenarios examples/adaptive-scenarios.csv --volatility-plan demo-plan.json"):
+                self.assertIn(literal, guide)
 
     def test_published_volatility_example(self):
         csv_file = ROOT / "examples/volatility-stress.csv"

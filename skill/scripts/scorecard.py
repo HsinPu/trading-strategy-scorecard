@@ -23,6 +23,12 @@ def evaluate(path, args):
     m = json.loads(Path(path).read_text(encoding="utf-8-sig"),object_pairs_hook=strict_object)
     validate(m)
     audit = {}
+    if args.volatility_plan:
+        plan = json.loads(Path(args.volatility_plan).read_text(encoding="utf-8-sig"),
+                          object_pairs_hook=strict_object)
+        if not isinstance(plan, dict):
+            raise ValueError("volatility plan must be an object")
+        m["risk_control"] = dict(m.get("risk_control") or {}, volatility_plan=plan)
     if args.scenarios:
         m["risk_control"] = dict(m.get("risk_control") or {}, scenarios=scenario_rows(args.scenarios))
     audit["risk_sources"] = dict(distribution="trades" if args.trades else "settings",
@@ -116,6 +122,18 @@ def render(r):
             if k.startswith(layer):
                 lines.append(f"  {k} {r['labels'][k]}  {v:.1f}/{POINTS[k]}")
     g = r["resilience"]
+    schedule = g["volatility_schedule"]
+    if schedule["mode"] == "adaptive":
+        lines.append("自適應波動壓測  下列 x 代表壓力等級，各場實際倍數不同")
+        for name, counts in schedule["groups"].items():
+            lines.append(f"  {name}  自適應 {counts['adaptive']} 場，暖身 {counts['warmup']} 場，"
+                         f"波幅中位數為零 {counts['zero_range']} 場")
+        for level in schedule["levels"]:
+            lines.append(f"  {level['level']:g}x 實際倍數 最小／中位／最大  "
+                         f"{level['minimum']:.3f}／{level['median']:.3f}／{level['maximum']:.3f}")
+        lines.append(f"跨場共同上界  {schedule['range_limit']:.3f} 倍")
+    else:
+        lines.append("固定倍數波動壓測")
     for label, key in (("波動必測", "required_multiples"), ("G2 通過", "g2_pass"),
                        ("G3 通過", "g3_pass")):
         lines.append(label + "  " + (", ".join(f"{x:g}x" for x in g[key]) or "無"))
@@ -130,7 +148,8 @@ def render(r):
                          ", ".join(f"{x:g}x" for x in margin["over_capacity"]))
         if margin["missing"]:
             lines.append("缺少保證金資料  " + ", ".join(margin["missing"]))
-    lines.append("波動壓測有效倍數  " + (", ".join(f"{x:g}x" for x in g["active_multiples"]) or "缺少有交易的情境"))
+    active_label = "有交易的波動壓力等級  " if schedule["mode"] == "adaptive" else "波動壓測有效倍數  "
+    lines.append(active_label + (", ".join(f"{x:g}x" for x in g["active_multiples"]) or "缺少有交易的情境"))
     lines.append(f"波動情境逐筆風險門檻  {g['volatility_risk_limit_pct']:g}%")
     if g["volatility_over_limit"]:
         lines.append("單筆風險超標  " + ", ".join(f"{x:g}x" for x in g["volatility_over_limit"]))
@@ -178,6 +197,7 @@ def main():
     p.add_argument("metrics",nargs="+",help="one JSON file or several versions to compare")
     for flag in ("trades","equity","candidates","folds","stress"):
         p.add_argument("--"+flag,metavar="CSV")
+    p.add_argument("--volatility-plan", metavar="JSON", help="schedule prepared by adaptive.py")
     p.add_argument("--scenarios", metavar="CSV", help="external volatility, gap and execution reruns")
     p.add_argument("--benchmark-pp",type=float)
     p.add_argument("--maintenance",type=float)
@@ -187,6 +207,8 @@ def main():
     args=p.parse_args()
     if any(getattr(args,k) is not None for k in ("trades","candidates","folds","stress","benchmark_pp")) and not args.equity:
         p.error("CSV mode requires --equity")
+    if args.volatility_plan and not args.scenarios:
+        p.error("--volatility-plan requires --scenarios")
     if (args.equity or args.scenarios) and len(args.metrics)!=1:
         p.error("evaluate CSV separately before comparison")
     if not 100<=args.runs<=100000 or (args.maintenance is not None and

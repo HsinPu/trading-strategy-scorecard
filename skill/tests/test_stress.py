@@ -1,4 +1,4 @@
-"""Synthetic v3.2 regressions for the CLI, grade limits and margin screen."""
+"""Synthetic regressions for the CLI, grade limits and margin screen."""
 import json
 import subprocess
 import sys
@@ -143,7 +143,7 @@ class StressTests(unittest.TestCase):
             result = score(m)
             self.assertEqual(len(result["resilience"]["missing"]), 19)
             self.assertIn(key, result["summary"]["execution"]["missing"])
-        self.assertIn("3.2.0", (SKILL / "SKILL.md").read_text(encoding="utf8"))
+        self.assertIn("3.3.0", (SKILL / "SKILL.md").read_text(encoding="utf8"))
 
     def test_csv_and_version(self):
         raw = subprocess.check_output([sys.executable, "-B", "-X", "utf8", "scripts/scorecard.py",
@@ -151,7 +151,7 @@ class StressTests(unittest.TestCase):
             cwd=SKILL)
         r = json.loads(raw)
         self.assertEqual(r["version"], VERSION)
-        self.assertEqual(VERSION, "3.2.0")
+        self.assertEqual(VERSION, "3.3.0")
         self.assertEqual(r["resilience"]["required_multiples"], [1.5, 2, 3, 5, 10])
         self.assertEqual(r["resilience"]["margin_stress"]["over_capacity"], [])
         self.assertEqual(r["resilience"]["margin_stress"]["observations"][-1]["initial_pct"], 60)

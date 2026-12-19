@@ -1,5 +1,23 @@
 # Changelog · 版本紀錄
 
+## v3.3.0
+
+[English guide](README.md) · [繁體中文說明](README.zh-TW.md) · [Changes since 3.2.0](https://github.com/HsinPu/trading-strategy-scorecard/compare/v3.2.0...v3.3.0)
+
+### 逐場波動壓測
+
+- [adaptive.py](skill/scripts/adaptive.py) 從原始場次高低點差建立倍數表。每個盤別分開計算最近 5 場與再前 60 場的波幅中位數 R 和 B。等級 k 的實際倍數為 `1 + (k−1) × min(2, max(0.25, B/R))`。前 65 場或中位數為零時沿用 k。當場資料於倍數確定後才加入歷史。
+- 按表在原引擎重播，搭配 [十一欄情境表](skill/templates/scenarios-adaptive.csv) 和 `--volatility-plan` 匯入。重建計畫後，核對每列識別碼。`volatility_schedule` 分別列出盤別統計、真正的倍數分布與 `range_limit`。超界檢查採最高有交易等級的跨場最小倍數。
+- 1.5、2、3、5、10 改以壓力等級表示，配分與回撤門檻維持原設定。無識別碼的固定倍數結果仍可讀。比較新舊方法時，使用相同策略、期間和成本分別重播。固定組和自適應組分開保存。
+- 兩份 README 重新編排，保留 16 筆文獻、全部存檔與兩份期交所資料。新增日夜盤合成範例，涵蓋暖身、兩種波幅、額外等級 4 及回撤首次觸及。
+
+### Session-based volatility stress
+
+- Build a plan from the original high-low ranges for each group. The median of the latest five completed sessions is R. The median of the previous 60 is B. Level k becomes `1 + (k−1) × min(2, max(0.25, B/R))`. Use k during the first 65 sessions or when a median is zero. Each range enters history after its own factors are set.
+- Replay in the original engine. Supply the eleven-column CSV and `--volatility-plan` together. The CLI recomputes the plan and checks each row identifier. `volatility_schedule` reports group counts, factor distributions and the common upper bound. The bound is the minimum factor across sessions at the highest traded level.
+- The five stress levels, weights and drawdown thresholds retain their scoring roles. Untagged fixed runs remain readable. Keep controls and adaptive reruns separate under matching strategy, period and cost assumptions.
+- Both guides retain the 16 publications, local archives and two exchange references. New [synthetic ranges](examples/adaptive-ranges.csv) and [paired outcomes](examples/adaptive-scenarios.csv) demonstrate warmup, separate histories and a drawdown crossing at extra level 4.
+
 ## v3.2.0
 
 [English guide](README.md) · [繁體中文說明](README.zh-TW.md) · [壓測手冊](skill/references/resilience.md) · [Stress guide](skill/references/resilience.en.md) · [Changes since 3.1.0](https://github.com/HsinPu/trading-strategy-scorecard/compare/v3.1.0...v3.2.0)

@@ -1,4 +1,4 @@
-# G 層操作手冊 · v3.2.0
+# G 層操作手冊 · v3.3.0
 
 [評分契約](scorecard.md) · [English](resilience.en.md) · [計算程式](../scripts/resilience.py) · [空白設定](../templates/metrics-template.json) · [空白 CSV](../templates/scenarios-template.csv)
 
@@ -21,16 +21,29 @@ python -B -X utf8 scripts/scorecard.py templates/metrics-example.json --scenario
 
 1. 複製空白 JSON 到工作目錄，先依評分契約確認驗證方式、成交時點、成本和稽核項目。用相同的初始本金、期間、策略版本與成本口徑比較候選。
 2. 在看結果前記錄風險預算、波動指標、基準窗、測試倍數、資料缺漏處理與資金不足定義。確認所有參數已凍結。保留引擎版本、輸入雜湊、執行紀錄與變動假設。
-3. 準備逐日權益與平倉明細。由原策略引擎逐一重跑壓測，輸出情境 CSV。只知道部分資料時，省略未測列，未知欄位留 `null`。不要把未測填成零或通過。
+3. 準備逐日權益與平倉明細。按下節建立自適應倍數表，由原策略引擎逐一重跑壓測，輸出情境 CSV。只知道部分資料時，省略未測列，未知欄位留 `null`。不要把未測填成零或通過。
 4. 在同一次 CLI 呼叫提供所有可用資料。以下假設零息基準，實際請用已確認的基準。若沒有原始交易檔，可單獨用完整指標 JSON 加 `--scenarios`。
 
 ```sh
-python -B -X utf8 scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --scenarios scenarios.csv --json
-python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv
+python -B -X utf8 scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --scenarios scenarios.csv --volatility-plan plan.json --json
+python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv --volatility-plan plan.json
 ```
 
 5. 先核對 `diagnostics.unreconciled_pnl`、`diagnostics.risk_sources`、`metrics.risk_control` 和情境來源。再查 `scores.G1` 至 `G5`、`caps`、`notes` 與 `summary.resilience`。保存整份報告。日終權益未含棒內回撤，若壓測採盤中含倉權益，須另以相同頻率的基準核對後再比較。僅重送 metrics 不會重建對帳證據。
 6. 取用 `summary.live_decision`。任何未解警訊、缺證或評級限制都會阻止進入人工審查。此工具不核准交易。
+
+## v3.3.0 逐場調整波動倍數
+
+新研究預設從未加壓的行情估計波動。先固定盤別、時區、資料切分及缺場處理。每個盤別各有一個歷史窗，日夜盤分開，跨午夜的同一場只算一次。每場波幅為最高價減最低價，以點數表示。保留原始行情和場次表，禁止使用策略損益或全期分位數決定倍數。
+
+1. 輸出 UTF-8 的 `ranges.csv`，首列為 `start,session,range_points`。每列記錄同一時區的 ISO 時間、盤別及非負波幅，例如 `2019-05-20T08:46,day,80`。依時間嚴格遞增，時間字串不帶時區，盤別名稱保持一致。事先核對每場資料完整性，時序及缺漏由原引擎負責。
+2. 從技能目錄執行 `python -B -X utf8 scripts/adaptive.py ranges.csv plan.json`。可加 `--extra 4 8` 細分測點。每一場先從**已結束的同盤別場次**取最近 5 場波幅中位數 R、緊接在這 5 場之前的 60 場中位數 B。兩窗不重疊。令 `s = min(2, max(0.25, B/R))`，壓力等級 k 的實際倍數為 `1 + (k−1) × s`。未滿 65 場或任一中位數為零時用 `s = 1`，分別標為 `warmup`、`zero_range`。當場幅度在倍數凍結後才進入歷史。5、60 和調整上下限都是研究預設。
+3. 例如 k 為 3，R 是 B 的兩倍時放大 2 倍，R 只有 B 一半時放大 5 倍。這會在平靜期加重額外衝擊，在高波動期減少重複放大，並保留原始波動。突發大幅波動仍可能遇到高倍數。倍數沒有預測含義。
+4. 將 `levels` 與每列 `sessions[].factors` 按相同索引配對，按場次、盤別與原始波幅逐列核對。每個等級獨立從原行情重建。記錄起始合成價格。每場用上一場合成收盤加上「本場各價與上一場原收盤的差額 × 本場倍數」，跨場跳空也依此處理。內部累計保留未取整值，輸出四價按商品最小單位取整。避免直接拿本場倍數乘全部價格造成換場假跳空。凍結策略並重算委託、風險和權益，跳空及執行壓測另外跑。
+5. 用[自適應情境表](../templates/scenarios-adaptive.csv)匯出。所有列含跳空和執行都寫同一 `plan_id`，波動列的 `multiple` 填等級 k。執行 `python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv --volatility-plan plan.json --json`。程式會依表內原始波幅重建倍數並逐列核對識別碼。識別碼可防混用，是否確實重播仍需查引擎與原始資料。
+6. 讀取 `summary.resilience.volatility_schedule` 的分盤計數及實際最小、中位、最大倍數。`first_hit_multiple` 與 `first_capital_hit_multiple` 均按壓力等級報告。最高有交易等級在各場實際倍數的最小值為保守的 `range_limit`，沒有成交則為 1。`current_multiple` 需另提供可比的當前波動比率，超界須加測，缺值維持未知。歷史批次不會連線追蹤盤中行情。
+
+後續表格中波動的「倍數」與 `x` 在自適應模式均指等級。只具備舊版情境時，用無識別碼的固定倍數格式重現，`mode=fixed`。缺少原始行情請標示自適應壓測未驗證。不可把固定倍數的結果直接改標籤。另存固定組可看出高波動下持續放大的風險。
 
 ## risk_control 欄位
 
@@ -44,6 +57,7 @@ python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv
 | `early_median_pct`、`recent_median_pct` | 按平倉時間取最早、最晚各 ⌊N/3⌋ 筆的風險中位數占本金比例。各窗至少 10 筆。 |
 | `current_multiple` | 選填正數。用相同指標和時段算目前波動／事前基準波動。僅在提供時檢查上界，無自動輪詢。 |
 | `drawdown_capital_pct` | 基準最大回撤金額除以期初本金，再乘 100。提供 `--equity` 時自動重算日終值。 |
+| `volatility_plan` | 自適應情境所用的完整倍數表，亦可由 --volatility-plan 輸入。 |
 | `scenarios` | 下表記錄組成的陣列。也可用獨立 CSV。 |
 
 當 `--trades` 與 `--equity` 一起輸入，程式會用逐筆 `risk` 和權益首列重算四個分布欄位。預算、上限驗證與目前倍數維持原聲明。`--scenarios` 覆蓋整個 JSON 情境陣列，請一次提供完整清單。不要混用示例、不同策略或不同期間的證據。重複鍵、未知欄位、無限值、錯誤型別與矛盾的中位數或 P95 均會拒收。
@@ -64,6 +78,7 @@ python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv
 
 | 欄名 | 格式與意義 |
 | --- | --- |
+| plan_id | 自適應重播時每列必填，固定倍數時省略此欄。 |
 | kind | 三種名稱擇一，小寫。 |
 | multiple | 有限數且大於 1。原始 1 倍回撤來自基準 max_drawdown_pct。 |
 | drawdown_pct | 同口徑權益從歷史高點到其後低點的最大百分比跌幅，非負。 |
@@ -76,9 +91,9 @@ python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv
 
 零交易列的 net、drawdown_pct、max_risk_pct 都必須是零。即使沒有成交，若引擎已確認資金不足，仍須標記 true。負淨利不得搭配零回撤。
 
-## v3.2.0 升級與保證金
+## 壓力等級與保證金
 
-五個核心波動倍數固定為 1.5、2、3、5、10。請先凍結原策略，再用引擎重播全部測點。舊七欄與八欄 CSV 可以讀取，缺少的必要測點會列在 `missing`。`required_multiples`、`g2_pass`、`g3_pass` 分列必測倍數與各項得分的倍數。10 倍為研究情境，無法代表未來市場的最大波動。
+核心壓力等級為 1.5、2、3、5、10。請先凍結原策略，再用引擎重播全部測點。舊七欄與八欄 CSV 可以讀取，缺少的必要測點會列在 `missing`。`required_multiples`、`g2_pass`、`g3_pass` 分列必測倍數與各項得分的倍數。10 倍為研究情境，無法代表未來市場的最大波動。
 
 指數點位和點數波動要分開檢查。全體價格加上固定點數保留點差，但會改變名目曝險。四價同乘倍數保留漲跌比例（最小跳動取整前），點差同時增加。先核對所有價格為正與高低順序，再以相同取樣頻率重算。不同路徑各用一份完整報告。
 
@@ -99,7 +114,7 @@ python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv
 - 原始、維持保證金各占當時權益的百分比，分別等於對應費率乘槓桿。任一基準或波動測點有一項超過 100%，`summary.resilience.margin_stress.over_capacity` 列出倍數，F1 為零，該資金檢查失敗，最高 C 且不宜實盤。等於 100% 不算超過。資料不全時不能補為通過，已有失敗優先。即使壓測通過，F1 仍須有原執行證據。
 - 壓測只檢查原成交路徑在假設費率下能否獲得所需資金。實際拒單、追繳、強平與後續改單要由原引擎重撮。引擎已確認資金不足時必填 `capital_shortfall=true`，直接否決。不能用假設費率推翻實測否決。
 
-## v3.2.0 波動檢查
+## v3.3.0 波動檢查
 
 - G2 延用 G1 的 3% 界線作為每個核心波動測點的獨立限制。已填 2% 預算時按 2% 檢查，未填時只採 3% 研究門檻，仍保留預算缺證。剛好相等可通過。額外倍數超過門檻會警示，列在 `volatility_over_limit`。
 - G3 保留 `first_hit_multiple` 的相對高點回撤，新增 `first_capital_hit_multiple`。每個觀測時點 t 計自期初至今的權益最高值 H、當時權益 E 和期初本金 C。分別對 (H−E)/H 與 (H−E)/C 取全程最大值後乘 100。兩個最大值可能發生在不同時點。以本金 100 萬為例，從權益 300 萬回落至 282 萬，相對高點跌 6%，回撤金額卻占本金 18%。
@@ -133,7 +148,7 @@ python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv
 | 結果 | 觸發條件 |
 | --- | --- |
 | 最高 B+ | 缺 G 必要證據、保證金缺證、限制未驗證或失效、最大初始風險 >3% 或 G <12。 |
-| 最高 B | 最大初始風險 >5% 或超過預算、任一波動測點回撤 >25%，或目前波動超過有交易的最高測點（至少 1 倍）。 |
+| 最高 B | 最大初始風險 >5% 或超過預算、任一波動測點回撤 >25%，或目前波動超過 `range_limit`（至少 1 倍）。 |
 | 最高 C | 最大初始風險 >10%、任一波動測點回撤 >40% 或保證金需求超過權益。 |
 | 最高 D | 最大初始風險 >20% 或任一波動測點回撤 >60%。 |
 | 否決 | 任一情境 capital_shortfall 為 true 或相對高點回撤 ≥100%。輸出 veto、not_ready 和原因，沒有分數。 |
@@ -145,7 +160,7 @@ python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv
 若 1.5、2、3、4、5、10 倍本金回撤分別是 8%、15%、25%、31%、27%、28%，基準為 7%，且高點回撤均不超過本金回撤，所有測點皆有足夠交易，4 倍第一次觸及 30%。5 與 10 倍即使恢復也無法取得後兩關分數，G3 得 1.8／3。
 
 - `first_hit_multiple` 只回報實測倍數，基準已觸及會顯示 1。null 代表有成交的已測點未見觸及，請同時檢查 active_multiples、inactive、low_participation 與 missing。零成交的測點不會延長有效範圍。
-- 若目前波動升到 6 倍，最高有成交測點只有 5 倍，須重新驗證。保留原測點，再用凍結規則向外加測，必要時在兩點間補測。不以內插、外推或最後一個獲利點承諾安全。
+- 若目前波動升到 6 倍，`range_limit` 只有 5 倍，須重新驗證。保留原測點，再用凍結規則向外加測，必要時在兩點間補測。不以內插、外推或最後一個獲利點承諾安全。
 - 合成檔的基準高點回撤為 22%，10%、20% 均在 1 倍觸及，30% 未見觸及。G 為 4 + 3 + 1.8 + 3 + 2 = 13.8。
 
 ## 從 v2 升級

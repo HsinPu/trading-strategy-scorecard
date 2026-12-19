@@ -1,9 +1,9 @@
-"""Trading Strategy Scorecard v3.2.0. Pure scoring functions."""
+"""Trading Strategy Scorecard v3.3.0. Pure scoring functions."""
 import math
 from resilience import COVERAGE_ITEMS, LABELS, assess, shortfalls, validate_risk
 from anchors import ANCHORS, _interp
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 LAYER_MAX = dict(A=12, B=20, C=10, D=13, E=20, F=10, G=15)
 PROFILES = {
     "generic": "capital,gap,delay,liquidity,data_gap,native,paper",

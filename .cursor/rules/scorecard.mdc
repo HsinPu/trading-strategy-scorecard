@@ -1,5 +1,5 @@
 ---
-description: Trading Strategy Scorecard v3.2.0 usage under AGENTS.md
+description: Trading Strategy Scorecard v3.3.0 usage under AGENTS.md
 globs:
 alwaysApply: true
 ---
@@ -10,4 +10,6 @@ The CLI is the scoring authority — `python -X utf8 skill/scripts/scorecard.py 
 
 For layer G, report both first drawdown crossings and each volatility multiple above the risk limit. Identify missing capital marks and any required revalidation.
 
-Check 1.5×, 2×, 3×, 5× and 10× volatility evidence. Report missing leverage observations and explain any F1 margin override. Distinguish assumed margin rates from observed capital shortfalls.
+Check volatility evidence at levels 1.5, 2, 3, 5 and 10. Report missing leverage observations and explain any F1 margin override. Distinguish assumed margin rates from observed capital shortfalls.
+
+For new studies use scripts/adaptive.py from skill/ on original session ranges. Freeze factors before the current range enters its group. Replay each level in the source engine with the matching plan_id, then supply --scenarios and --volatility-plan. Report actual factors, warmup counts and range_limit separately from level labels. Identify untagged controls as fixed. Keep synthetic fixtures separate from research evidence.

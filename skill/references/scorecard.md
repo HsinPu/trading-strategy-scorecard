@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard 3.2.0
+# Trading Strategy Scorecard 3.3.0
 
 ## 資料與稽核
 
@@ -32,7 +32,8 @@ Python 3.10 以上，標準函式庫。從技能目錄執行 `python -X utf8 scr
 | --candidates | date,各候選代號 | 日期與權益報酬相同，含目標策略，不含首列本金日。每欄為日報酬小數，至少兩條不同路徑 |
 | --folds | train_end,start,end,is_cagr,oos_cagr | 訓練結束早於測試窗，測試不重疊。兩側年化皆為小數。只用逐年當時可得的資訊 |
 | --stress | kind,variant,net,pf | 外部引擎獨立重撮。cost 搭配 1.5x、2x，parameter 搭配唯一設定代號，至少各一組 |
-| --scenarios | kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage | [情境重撮](resilience.md)，可單獨搭配一份 JSON，覆蓋整個 scenarios 陣列 |
+| --scenarios | kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage[,plan_id] | [情境重撮](resilience.md)，可單獨搭配一份 JSON，覆蓋整個 scenarios 陣列 |
+| --volatility-plan | scripts/adaptive.py 輸出的 JSON | 搭配 --scenarios 核對逐場倍數和全表 plan_id，也可在 JSON 內使用 risk_control.volatility_plan 和含識別碼的 scenarios |
 
 以權益日終觀測計算 CAGR、最大回撤、最長水下日數、Sharpe、Sortino、Calmar。年化 365.25 日，風險比率以零為基準。日終資料不能驗證盤中回撤。完整月末計算 3／6／12／24 月滾動正報酬比與最差報酬，另列水下時間占比、最佳月季年移除後淨利、各期損益。移除交易或期間只做固定路徑診斷，不會重撮補位。逐筆另計最近 365 日 PF、去前三與前 1% 淨利，SQN 為平均 R 除樣本標準差乘 √min(N,100)。
 
@@ -54,7 +55,7 @@ Monte Carlo 使用固定貨幣損益、連續 1／5／10 筆有放回抽樣，�
 | F 執行 | 依 profile 對照 | 2、2、2、1、1、1、1 |
 | G 資金風險與壓測 | 初始風險上限、波動適應、反向壓測、跳空與執行、風險漂移 | 4、3、3、3、2 |
 
-[G 層計分細則與保證金](resilience.md)列出 v3.2.0 的評級限制。波動必測 1.5、2、3、5、10 倍，G2 與 G3 每關各 0.6 分。G2 檢查費後正淨利、至少 20% 基準筆數及單筆風險不超過 3% 與任何較低預算。G3 逐關要求沿途兩種回撤都低於 10%、20%、30%、30%、30%。最高單筆風險超過 20% 或任一波動情境回撤超過 60%，評級最高 D。確認資金不足或情境高點回撤達 100% 直接否決，優先於必填缺漏。
+[G 層計分細則與保證金](resilience.md)列出 v3.3.0 的評級限制。新版波動按同盤別已結束的場次自動調整，必測 1.5、2、3、5、10 五個等級，G2 與 G3 每關各 0.6 分。G2 檢查費後正淨利、至少 20% 基準筆數及單筆風險不超過 3% 與任何較低預算。G3 逐關要求沿途兩種回撤都低於 10%、20%、30%、30%、30%。最高單筆風險超過 20% 或任一波動情境回撤超過 60%，評級最高 D。確認資金不足或情境高點回撤達 100% 直接否決，優先於必填缺漏。
 
 `txf`、`intraday`、`crypto_perp` 須以 `risk_control.margin_stress` 與情境槓桿檢查 F1，其他 profile 可選用。F1 在假設原始或維持保證金需求超過當時權益時失敗。仍保留 `metrics.execution` 原始聲明，結論以 `summary.execution` 的有效狀態為準。缺少保證金資料無法通過。無 G 證據時 G 為零，評級最高 B+。
 

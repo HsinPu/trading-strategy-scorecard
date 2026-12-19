@@ -1,89 +1,174 @@
 # 交易策略評分卡
 
-**v3.2.0** · [English](README.md) | 繁體中文 · [版本紀錄](CHANGELOG.md) · [代理程式使用說明](skill/SKILL.md)
+**v3.3.0** · [English](README.md) · 繁體中文 · [版本紀錄](CHANGELOG.md) · [技能指令](skill/SKILL.md)
 
-這套工具以 **Python 3.10 以上版本**及標準函式庫在本機評估回測。你可以輸入已確認的指標，也可以從回測引擎匯出原始資料。評分卡會計算 100 分制的策略品質分數、依風險限制評級，並列出缺少的證據與未通過的交易執行檢查。所有運算都在本機完成，工具不會下單。
+一個在平靜行情中表現穩定的策略，遇到突然放大的波動，單筆風險和資金需求會變成多少？這套工具把回測績效、交易執行與資金壓力合併為 **100 分**，並另列評級上限、證據覆蓋率及尚未通過的檢查。
 
-**v3.2 的主要變更**　波動測試計分延伸到 **10 倍**，並分別檢查開倉前與持倉中的保證金需求。即使數字分數很高，極端風險仍可能把評級限制在 D。讀取總分時，請一起查看 `summary.quality_grade` 和 `summary.live_decision`。
+**v3.3.0 讓每場的波動壓測倍數跟著近期行情調整。** 同樣選等級 3，近期波幅若是常態的兩倍，這場用 2 倍。若只有常態的一半，則用 5 倍。策略參數與計分權重維持固定，變動的是拿來重播的行情。舊版固定倍數仍可作為對照。
 
-## 1. 第一次執行
+## 1. 用兩組範例看懂輸出
+
+只需 Python 3.10 以上和標準函式庫。以下指令從倉庫根目錄執行。計算在本機完成，不連接券商、不下單。預設輸出中文，加 `--json` 可讀取結構化結果。
 
 ```sh
-git clone --branch v3.2.0 --depth 1 https://github.com/HsinPu/trading-strategy-scorecard.git
+git clone --branch v3.3.0 --depth 1 https://github.com/HsinPu/trading-strategy-scorecard.git
 cd trading-strategy-scorecard
 python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
 
-[合成範例](skill/templates/metrics-example.json)的策略品質為 **63.8/100，C+ 級**，驗證可信度 **76.0/100**，交易執行 **6/10**，通過 **4/7 項**，風險壓測 **13.8/15**。成交延遲檢查未通過，尚缺原生平台對帳及模擬交易證據，結論為 `not_ready`，目前不宜實盤。
+[標準合成範例](skill/templates/metrics-example.json)使用固定倍數，應得到 **63.8/100，C+**。證據覆蓋率為 **76.0/100**，執行 6/10、通過 4/7，壓測 13.8/15。成交延遲未通過，原生平台與模擬交易尚未驗證，所以 `summary.live_decision` 為 `not_ready`。
 
-### 同樣賺錢，哪些風險會扣分？
+### 跑一次自動調整
 
-在倉庫根目錄執行下列指令。兩組範例在每個測點的費後淨利都為正。每份 CSV 都會完整取代範例內的情境清單。
+第一行用[合成波幅](examples/adaptive-ranges.csv)建立 `demo-plan.json`。第二行讀入這份計畫以及[配對的合成結果](examples/adaptive-scenarios.csv)。兩份 CSV 用來驗證程式流程，沒有使用真實策略或帳戶資料。
 
 ```sh
-python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/volatility-stress.csv --json
-python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/margin-stress.csv --json
+python -B -X utf8 skill/scripts/adaptive.py examples/adaptive-ranges.csv demo-plan.json --extra 4
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/adaptive-scenarios.csv --volatility-plan demo-plan.json
 ```
 
-| 合成資料 | F／10 | G／15 | 分數與評級 | 造成差異的條件 |
-| --- | ---: | ---: | --- | --- |
-| [標準範例](skill/templates/scenarios-example.csv) | 6 | 13.8 | 63.8/100 · C+ | 基準回撤已觸及 10% 和 20%，以 30% 為門檻的三關都通過。 |
-| [2 倍時風險超標](examples/volatility-stress.csv) | 6 | 7.4 | 57.4/100 · C | 最大單筆初始風險達 2.1%，超過 2% 預算。本金回撤觸及 30%。 |
-| [10 倍時保證金吃緊](examples/margin-stress.csv) | 4 | 13.8 | 61.8/100 · C | 開倉槓桿升至 22 倍。按範例假設的 5% 計算，原始保證金需求達權益的 110%。 |
-
-第二組因超出預算，G1 少 4 分、G2 少 0.6 分，又因本金回撤觸及門檻，G3 少 1.8 分。第三組的保證金檢查讓 F1 少 2 分。三組提供的證據項目相同，可信度都維持 76.0/100，成交延遲檢查也都未通過。
-
-## 2. 安裝技能或直接使用命令列
-
-要交給代理程式使用，請把整個 [skill/](skill/) 目錄複製到代理程式的技能資料夾，命名為 `trading-strategy-scorecard`。專案內的 Codex 可用 `.agents/skills/trading-strategy-scorecard/`。保留授權檔和內部目錄結構。升級時整套替換，個人設定與報告另存於安裝目錄外。
-
-也可以直接使用下載後的命令列程式。本頁指令以倉庫根目錄為起點。如果已進入 `skill/`，請移除路徑中的 `skill/` 前綴。預設輸出中文文字報告，加上 `--json` 可取得英文欄位名稱的結構化結果。無須 API 金鑰、券商帳號或第三方套件。
-
-### 一份報告如何產生
-
-| 元件 | 工作內容 |
+| 可以核對的結果 | 預期值 |
 | --- | --- |
-| [技能指令](skill/SKILL.md)與[輸入範本](skill/templates/) | 收集已確認的假設、選擇輸入格式。倉庫內各代理程式的設定遵循 [AGENTS.md](AGENTS.md)。 |
-| [scorecard.py](skill/scripts/scorecard.py) | 檢查輸入、整合各項資料、核對損益，輸出文字或 JSON。 |
-| [analytics.py](skill/scripts/analytics.py) | 依權益、逐筆交易、候選日報酬、前推視窗及壓測結果計算指標。 |
-| [model.py](skill/scripts/model.py) 與 [anchors.py](skill/scripts/anchors.py) | 套用否決條件與計分曲線，彙總各層得分、評級、可信度及實盤準備狀態。 |
-| [resilience.py](skill/scripts/resilience.py) 與 [margin.py](skill/scripts/margin.py) | 檢查風險上限、回撤首次觸及倍數、波動測試範圍及資金能否支應部位。 |
+| 日盤、夜盤各 66 場 | 各 65 場暖身，最後一場各自調整 |
+| 等級 3 最後一場 | 日盤 2 倍，夜盤 5 倍 |
+| 等級 10 最小／中位／最大 | 5.5／10／19 倍 |
+| 本金回撤首次達 30% | 加測的等級 4。即使等級 5、10 低於 30%，仍保留首次觸及紀錄 |
+| G 層與總分 | 12.6/15、**62.6/100，C+**，執行判斷仍為 `not_ready` |
 
-完整公式見[評分規則](skill/references/scorecard.md)，行情與成交條件的重跑方法見[壓測手冊](skill/references/resilience.md)。訊號、委託、費用、追繳及替代成交都要由原回測引擎處理。
+這兩組範例的情境結果不同。分差示範如何計分，無法用來估計某個策略換用新版後會增加或減少幾分。
 
-## 3. 準備自己的回測資料
+## 2. 自動調整波動壓測的計算方式
 
-將[空白設定](skill/templates/metrics-template.json)複製為 `settings.json`。確認規則、成交時點、費稅、滑價和每次決策能取得的資料。在查看結果前固定評估期間、本金、模型、風險預算、權益取樣頻率及壓測方式。未知填 `null`，實測未通過填 `false`，有證據通過才填 `true`。
+### 先把盤別與時間對齊
 
-- **稽核**　逐項確認 `costs_included`、`lookahead_checked`、`has_oos`、`rules_clear`、`params_frozen` 和 `known_bias`。成交方式 `fill_rule` 可填 `next_open`、`next_bar_open`、`next_close` 或 `mixed_next_bar`。混合成交另填 `fill_details` 說明例外。
-- **驗證方式**　歷史前推結果已用來選案，填 `historical`。保留至今、未參與選案的資料填 `untouched`。規則凍結後才新增的觀測填 `forward`。
-- **單位**　百分比欄位的 2% 填 2，機率欄位的 2% 填 0.02。金額使用同一幣別。提供 DSR 時要附上試驗總數 `trials_k` 和同長度的 `trial_sharpes_daily`。即使不同試驗產生相同報酬，也要保留試驗紀錄。
+從**未加壓的原始行情**輸出 UTF-8 的 `ranges.csv`。每場一列，`range_points` 是場內最高價減最低價，單位為點，必須是有限的非負數。下方為檔案開頭。
 
-### 檔案格式與操作指令
+```csv
+start,session,range_points
+2024-01-01T09:00,day,100
+2024-01-01T18:00,night,100
+2024-01-02T09:00,day,100
+```
 
-準備好檔案後執行第一條指令，範例採年化零報酬基準。第二條指令比較兩份指標檔。只有成功評分且 profile 相同的結果會列出相對第一份的分差。請自行確認期間、本金、成本與評分版本一致。
+- `start` 使用同一市場時區、本地 ISO 時間，不附時區偏移量。全檔按時間嚴格遞增。`session` 為固定的盤別名稱。夜盤跨午夜時仍算一場。
+- 日盤只看過去日盤，夜盤只看過去夜盤。這能避免時段長度差異影響比較。交易時段與缺棒如何處理，請在重播前訂好，並由原引擎確認資料完整性。
+- 每場先算倍數，收場後才把這一場的波幅加進歷史。當場最高價、最低價、交易損益、未來行情及加壓後價格均不參與當場倍數的計算。
+
+### 兩個互不重疊的歷史窗
+
+把同一盤別即將開始的場次記作 t，壓力等級記作 k。程式從前 **65 個已結束場次**取兩個中位數。R 是最近 5 場（t−5 到 t−1）的波幅中位數，B 是再前 60 場（t−65 到 t−6）的波幅中位數。
+
+```text
+s = min(2, max(0.25, B / R))
+m(t, k) = 1 + (k - 1) * s
+```
+
+只調整超過原波動的部分。近期波幅低，額外衝擊就大。近期波幅高，額外衝擊就小。上下限 **0.25 和 2 約束的是 s**，實際倍數 m 可以高於 2。以下固定 B 為 100 點。
+
+| R（點） | B/R | s | 等級 3 的 m | 等級 10 的 m |
+| ---: | ---: | ---: | ---: | ---: |
+| 25 | 4 | 2 | 5 | 19 |
+| 50 | 2 | 2 | 5 | 19 |
+| 100 | 1 | 1 | 3 | 10 |
+| 200 | 0.5 | 0.5 | 2 | 5.5 |
+| 500 | 0.2 | 0.25 | 1.5 | 3.25 |
+
+**合成資料最後一天**，前 60 個日盤和夜盤的波幅都為 100 點，近 5 場分別為 200 與 50 點。因此等級 3 用 2 倍與 5 倍。當天實際出現的 25 與 400 點只能影響以後的同盤別場次。
+
+| `status` | 何時出現 | 實際處理 |
+| --- | --- | --- |
+| `warmup` | 該盤別歷史不足 65 場 | s 取 1，沿用 k。第 66 場起才可能調整 |
+| `zero_range` | 歷史已足，但 R 或 B 為零 | s 取 1，另列次數 |
+| `adaptive` | 兩個中位數均為正 | 套用公式。R 等於 B 時，m 仍等於 k |
+
+5、60 和調整上下限均屬本專案的研究設定。突然跳升的第一場可能仍套用高倍數。高波動持續一段時間後，兩窗中位數會逐漸接近。固定倍數重播能補充觀察持續高壓的情況。單看指數點位無法得知波幅或保證金是否足夠。
+
+## 3. 讓原回測引擎照計畫重播
+
+### 產生逐場倍數表
+
+先凍結策略、成本、期間、初始本金、風險預算及權益取樣方式。用 [adaptive.py](skill/scripts/adaptive.py) 建立獨立輸出檔，預設等級為 1.5、2、3、5、10。以下另測 4，用來定位回撤在哪一關開始超標。
 
 ```sh
-python -B -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --candidates candidates.csv --folds folds.csv --stress stress.csv --scenarios scenarios.csv --json
+python -B -X utf8 skill/scripts/adaptive.py ranges.csv plan.json --extra 4
+```
+
+`levels` 依大小排序。每一列 `sessions[i].factors[j]` 對應同一位置的 `levels[j]`。請按場次、盤別、原始波幅逐一核對。`recent`、`reference`、`scale` 和 `status` 可用來還原每次計算。改動歷史或等級後要重建整份計畫。
+
+### 用一個價格例子核對換場
+
+為每個等級從原始行情重新開始。記錄第一筆合成價格及跳空設定。從第二場起，對每根棒的開、高、低、收各套用同一場倍數。
+
+```text
+synthetic_price = previous_synthetic_close + (original_price - previous_original_close) * m(t, k)
+```
+
+假設上一場原收盤為 100，合成收盤為 150，本場開盤為 103，倍數為 2。新合成開盤應為 **156**，因為原始跳空 3 點被放大成 6 點。若直接把 103 乘以 2，會得到 206，造成額外的假跳空。
+
+1. 延續未取整的合成收盤，輸出四價才按商品最小跳動取整。檢查有效價格與四價順序，使用同一底層資料重建各時間週期。
+2. 以凍結的策略重新計算訊號、待單、成交、交易成本、部位、停損、資金限制與含倉權益。價格改變可能使原交易消失或產生新交易，不能直接把原損益乘上倍數。
+3. 另做跳空與成交衝擊測試，各至少 2 倍。逐場倍數只套用於波動情境。若同時改變初始價格水準，請另列名目曝險變化。
+4. 驗證時把原行情截到不同日期，重建並比較截點以前的場次和倍數。整份文件的識別碼會隨長度改變，請比較前段內容。另用常數倍數與舊引擎對照，固定起始價格、取整和成交規則。
+
+### 交回情境表與識別碼
+
+[自適應範本](skill/templates/scenarios-adaptive.csv)比固定版多一欄。每組 `kind,multiple` 只填一次。
+
+```csv
+kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage,plan_id
+```
+
+- `volatility` 的 `multiple` 填壓力等級 k。`gap`、`execution` 填各自實測的衝擊倍數。整批每一列都要附同一份計畫的 `plan_id`，包含跳空與成交列。
+- `--scenarios` 會替換 JSON 的完整情境清單。請一次提供全部實測列。未測就省略，零交易要保留，淨利、回撤、初始風險和已提供的槓桿值均填零。
+- 下方命令適用於已有完整基準指標的 `settings.json`。也可將完整計畫與情境放進 `risk_control.volatility_plan` 和 `risk_control.scenarios`。
+
+```sh
+python -B -X utf8 skill/scripts/scorecard.py settings.json --scenarios scenarios.csv --volatility-plan plan.json --json
+```
+
+評分器會從所附波幅重算計畫，拒收倍數遭改動、識別碼不符或波動等級未列入計畫的資料。識別碼只能核對資料是否配對。原引擎仍須保存行情、程式版本、成交與權益紀錄，供獨立確認是否真的重播。
+
+### 讀懂測試範圍
+
+在 `summary.resilience.volatility_schedule` 查看 `mode`、`groups`、`levels` 與 `range_limit`。等級的最小／中位／最大倍數涵蓋計畫內所有場次，含暖身及沒有持倉的場次。`active_multiples` 列出有交易的等級。
+
+自適應模式取最高有交易等級在所有場次的**最小實際倍數**作為共同上界。合成範例雖曾放大到 19 倍，共同上界只有 5.5 倍。固定模式取最高有交易倍數。沒有有效成交時上界為 1。若 `risk_control.current_multiple` 按相同基準測得 6，便超出範例上界，`outside_range` 和 `revalidation_required` 會變為真。這時要加測更高等級並重播。未提供目前比率時 `outside_range` 保留 `null`。程式沒有即時行情監控，上界也無法保證未來安全。
+
+## 4. 安裝技能與準備正式資料
+
+若使用 Codex，可把完整的 [skill/](skill/) 安裝到專案的 `.agents/skills/trading-strategy-scorecard/`。其他代理程式請使用各自的技能目錄，保留授權檔與所有子目錄。倉庫內的設定遵循 [AGENTS.md](AGENTS.md)。命令列可直接執行。在 `skill/` 內操作時去掉指令中的 `skill/` 前綴，根目錄範例改用 `../examples/`。
+
+[評分契約](skill/references/scorecard.md)定義欄位與計分曲線，[G 層手冊](skill/references/resilience.md)說明情境重播和資金限制。用[空白設定](skill/templates/metrics-template.json)建立 `settings.json`，依據已確認的紀錄填寫。未知填 `null`，檢查失敗填 `false`，有證據通過才填 `true`。
+
+- 逐項確認 `costs_included`、`lookahead_checked`、`has_oos`、`rules_clear`、`params_frozen` 與 `known_bias`。`fill_rule` 可用 `next_open`、`next_bar_open`、`next_close` 或 `mixed_next_bar`，混合成交要補 `fill_details`。
+- 曾用來選案的歷史前推填 `historical`，未參與決策的保留樣本填 `untouched`，凍結後新增樣本填 `forward`。金額使用相同幣別，百分比的 2% 填 2，機率的 2% 填 0.02。
+- 手動提供 DSR 時，保留試驗總數 `trials_k` 與相同長度的 `trial_sharpes_daily`。重複試驗仍納入搜尋次數，PBO 計算另去除重複報酬路徑。
+
+### 原始資料與對帳
+
+| 檔案 | UTF-8 欄位 | 檢查重點 |
+| --- | --- | --- |
+| `equity.csv` | `date,equity` | 首列為起始前一天的本金，其後每個曆日的含倉權益須大於零 |
+| `trades.csv` | `date,pnl,risk`，選填 `regime` | 按平倉順序記錄費後損益與正的初始風險金額 |
+| `candidates.csv` | `date` 加每組試驗各一欄 | 小數日報酬與權益日期對齊，含目標策略和至少兩條相異路徑 |
+| `folds.csv` | `train_end,start,end,is_cagr,oos_cagr` | 訓練先於測試，測試窗不重疊，年化報酬用小數 |
+| `stress.csv` | `kind,variant,net,pf` | 參數擾動和 1.5 倍、2 倍成本重跑，填費後淨利與獲利因子 |
+| `scenarios.csv` | 自適應十一欄或[固定倍數範本](skill/templates/scenarios-template.csv) | 每列代表一次重跑，自適應批次須附 `plan.json` |
+
+日期用 `YYYY-MM-DD`。第一行示範完整輸入，年化基準假設為零。CSV 計算值會覆蓋相應設定。第二行用兩份指標檔比較，僅同類型且成功評分時提供相對第一份的分差。期間、本金、成本、評分版本及情境方法須一致。
+
+```sh
+python -B -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --candidates candidates.csv --folds folds.csv --stress stress.csv --scenarios scenarios.csv --volatility-plan plan.json --json
 python -B -X utf8 skill/scripts/scorecard.py baseline.json candidate.json --json
 ```
 
-| 檔案 | 欄位 | 用途 |
-| --- | --- | --- |
-| `equity.csv` | `date,equity` | 首列填開始前一天的本金，之後逐曆日填入大於零的含倉權益。 |
-| `trades.csv` | `date,pnl,risk`，選填 `regime` | 按平倉順序填出場日期、費後損益金額、正的初始風險金額。 |
-| `candidates.csv` | `date` 及每組試驗各一欄 | 每日報酬以小數填寫，與權益報酬日期對齊，包含目標策略及至少兩條相異路徑。 |
-| `folds.csv` | `train_end,start,end,is_cagr,oos_cagr` | 訓練後才開始測試，測試窗彼此不重疊。樣本內外年化報酬以小數填寫。 |
-| `stress.csv` | `kind,variant,net,pf` | 參數擾動與 `1.5x`、`2x` 成本重跑，提供費後淨利金額及獲利因子。 |
-| `scenarios.csv` | [十欄範本](skill/templates/scenarios-template.csv) | 每組 `kind` 與 `multiple` 只能有一列原引擎重跑結果。 |
+[analytics.py](skill/scripts/analytics.py) 計算滾動 3、6、12、24 月報酬、獲利集中度、折減夏普比率（DSR）、回測過度擬合機率（PBO）、前推效率（WFE）與 1、5、10 筆區塊重抽樣。預設 `--runs 10000 --seed 161`。搭配逐筆資料時，`--maintenance` 可指定低於本金的正數金額做重抽樣壓力線。
 
-檔案使用 UTF-8，日期格式為 `YYYY-MM-DD`。CSV 計算值會取代 JSON 同名欄位。搭配 CSV 時一次只接受一份設定。只有 `--scenarios` 可在未提供 `--equity` 及 `--benchmark-pp` 時單獨使用。搭配逐筆交易時，`--maintenance` 可指定大於零且低於期初本金的固定金額，供重抽樣檢查。這項檢查和 F1 保證金壓測分開計算。
+[scorecard.py](skill/scripts/scorecard.py) 整合各項證據。先查 `diagnostics.unreconciled_pnl`，再讀 `summary`。保存完整報告，單獨重送 `metrics` 會遺失對帳證據。改用盤中含倉資料時，基準和各情境須使用相同頻率，同步重算最大回撤、未回高時間、Calmar 及本金回撤。
 
-完整資料可計算滾動 3、6、12、24 個月績效、獲利集中度、折減夏普比率（DSR）、回測過度擬合機率（PBO）、前推效率（WFE），以及每組 1、5、10 筆交易的區塊重抽樣。預設為 `--runs 10000 --seed 161`。有權益和逐筆交易時，請查看 `diagnostics.unreconciled_pnl`。保存整份報告，單獨使用 `metrics` 無法帶回對帳證據。
+## 5. 七層計分與資金限制
 
-## 4. 100 分如何計算
-
-總分由七個構面各計一次。交易執行已計入 F，驗證可信度獨立列示。各數值指標依[計分曲線](skill/scripts/anchors.py)和下表權重換算。
+[計分模型](skill/scripts/model.py)根據[計分曲線](skill/scripts/anchors.py)彙總 A 至 G。執行分數已含在總分內，證據覆蓋率另列。
 
 | 構面 | 滿分 | 分項與配分，按程式計分順序排列 |
 | --- | ---: | --- |
@@ -95,9 +180,9 @@ python -B -X utf8 skill/scripts/scorecard.py baseline.json candidate.json --json
 | F · 交易執行 | 10 | 按策略類型檢查七項，依序為 2、2、2、1、1、1、1 分 |
 | G · 資金風險與壓力測試 | 15 | 初始風險 4、波動適應 3、反向壓測 3、跳空與成交 3、風險漂移 2 |
 
-### 選擇 F 層的策略類型
+### F 層如何判斷執行能力
 
-設定 `profile` 後，在 `execution` 內使用對應欄位。所有類型最後兩項都相同，F6 `native` 為原生平台對帳，F7 `paper` 為模擬交易。前三項各 2 分。任一執行項目未通過，實盤判斷就會列為目前不宜實盤。
+在 `profile` 指定策略類型，`execution` 填對應鍵。表中為前五項，各類型最後兩項均是 F6 `native` 原生平台對帳及 F7 `paper` 模擬交易。
 
 | 類型 | F1 | F2 | F3 | F4 | F5 |
 | --- | --- | --- | --- | --- | --- |
@@ -109,9 +194,7 @@ python -B -X utf8 skill/scripts/scorecard.py baseline.json candidate.json --json
 | `intraday` | `margin` | `session_close` | `delay` | `liquidity` | `data_gap` |
 | `portfolio` | `shared_capital` | `joint_drawdown` | `delay` | `correlation` | `data_gap` |
 
-### 保證金要用當時的權益來檢查
-
-`txf`、`intraday` 和 `crypto_perp` 必須做保證金壓測。其他類型只要在 `risk_control.margin_stress` 提供非空值也會啟用。以下物件放在 `risk_control` 內。費率與槓桿都是示範值，正式評估時請記錄假設依據並填入實測數據。
+[保證金試算](skill/scripts/margin.py)對 `txf`、`intraday` 和 `crypto_perp` 為必填。下方是合成範例的 `risk_control` 局部設定，費率僅供示範。各波動情境也要提交成對的 `entry_leverage` 及 `holding_leverage`。
 
 ```json
 {
@@ -124,70 +207,48 @@ python -B -X utf8 skill/scripts/scorecard.py baseline.json candidate.json --json
 }
 ```
 
-1. 每次開倉以名目金額絕對值除以開倉前權益，持倉期間則以當下名目部位總額除以同一時點的含倉權益。同時持有多筆時要合計曝險。每個時點先相除，再分別取兩個序列的最大值，基準與各壓測情境都各算一次。
-2. `entry_leverage` 乘 `initial_rate_pct`，`holding_leverage` 乘 `maintenance_rate_pct`，分別得到原始、維持保證金需求占權益的百分比。費率要符合 0 < 維持費率 ≤ 原始費率 ≤ 100。
-3. 基準或任一波動情境中，任一需求超過權益 100%，F1 就會未通過，評級最高 C，實盤判斷為 `not_ready`。剛好 100% 可通過這道門檻。缺證時不能取得 F1 分數。即使壓測通過，也要有原本執行檢查的證據。可比較 `summary.resilience.margin_stress` 內的 `declared_capital_check` 和 `effective_capital_check`。
+用進場前名目曝險相對權益的最大比率乘原始費率，再用持倉盯市的最大比率乘維持費率。任一需求超過權益 100% 時，F1 為零、評級最高 C。比較 `summary.resilience.margin_stress` 中的 `declared_capital_check` 與 `effective_capital_check`。即使試算通過，F1 仍需原執行證據。若引擎確認資金不足，應填 `capital_shortfall=true`，直接否決。拒單、追繳與強平後的替代成交須由引擎另行模擬。
 
-保證金試算檢查假設費率下的資金能否支應原成交路徑。若原引擎已確認資金不足，必須填 `capital_shortfall=true`，直接否決評分。拒單、強平與後續替代成交需在回測引擎另行模擬。
+### G 層如何計分
 
-## 5. 建立五個波動測點
+[風險與反向壓測](skill/scripts/resilience.py)以**壓力等級**判斷各關，逐場實際倍數另列。以下規則適用於自適應與固定對照。
 
-使用[情境範本](skill/templates/scenarios-template.csv)。下方取自標準範例的 10 倍情境。
-
-```csv
-kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage
-volatility,10,28,900,35,2,false,29,12,13.2
-```
-
-先記錄放大價格變動的方法，按最小跳動單位取整，核對開高低收合理後重建相關週期。所有價格加上固定點數會保留點差，但改變名目曝險。所有價格乘十則連點差都會放大。兩種實驗應分開報告。每個測點都要用凍結的策略重跑，直接把歷史獲利乘上倍數無法重現新的成交。
-
-| 波動倍數 | 1.5 倍 | 2 倍 | 3 倍 | 5 倍 | 10 倍 |
+| 壓力等級 | 1.5 | 2 | 3 | 5 | 10 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| G2 該測點配分 | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
-| G3 到此倍數為止，兩種回撤都須低於 | 10% | 20% | 30% | 30% | 30% |
-| G3 該關配分 | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
+| G2 各關分值 | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
+| G3 截至此關，兩種回撤均須低於 | 10% | 20% | 30% | 30% | 30% |
+| G3 各關分值 | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
 
-- **G1**　須有事前預算、基準初始風險第 95 百分位數（P95）與最大值。超出預算時歸零。其餘依上限已驗證、P95 ≤2%、全體最大初始風險 ≤3%、預算 ≤3% 各給 1 分。
-- **G2**　各測點費後淨利須為正，交易筆數至少有基準的 20%。最大單筆初始風險不得超過期初本金 3% 與已申報預算的較低者。沒填預算時先按 3% 檢查，仍列預算缺證。
-- **G3**　從基準 1 倍往上檢查，沿途有交易的測點都要納入，包含額外加測的 4 倍。任一回撤等於門檻就算觸及，該關失分。到該關為止的必測點都須至少有基準 20% 的交易筆數。基準或途中有交易的測點缺少本金回撤，也會使受影響的關卡失分。
-- **G4**　`gap` 跳空及 `execution` 成交衝擊分開重跑，各自至少測到 2 倍。該類全部觀測的費後淨利為正、交易數至少達基準 20% 且高點回撤 ≤25%，才取得該類的 1.5 分。
-- **G5**　比較後三分之一與前三分之一交易的初始風險中位數。比值 ≤1.5 得 2 分，超過 1.5 到 2 得 1 分，超過 2 或缺資料得 0 分。
+- **G1 初始風險**　須有事前預算、基準 P95 及最大初始風險。超出預算歸零。上限經驗證、P95 ≤2%、全體最大初始風險 ≤3%、預算 ≤3% 各得 1 分。
+- **G2 波動適應**　逐關要求費後淨利為正、筆數至少達基準 20%、最大初始風險不超過期初本金 3% 與已知預算的較低值。未提供預算時先以 3% 檢查，缺證仍列出。
+- **G3 反向壓測**　從基準起，沿途每個有交易的波動測點均須低於該關門檻。等於即觸及，含額外測點。途中缺少本金回撤，或任何必測等級的筆數少於基準 20%，都會使受影響的關卡失分。
+- **G4 跳空與成交**　各 1.5 分。每類至少測到 2 倍，該類所有測點須費後獲利、筆數至少達基準 20%，高點回撤 ≤25%。
+- **G5 風險漂移**　比較末段與初段各三分之一交易的初始風險中位數。比值 ≤1.5 得 2 分，超過 1.5 到 2 得 1 分，超過 2 或缺值為零。
 
-### 為什麼要看兩種回撤？
+### 首次觸及怎麼看
 
-以 `C` 表示期初本金、`E` 表示當時的權益、`H` 表示截至當下的權益最高值，最高值從期初本金起算。每個時點都計算兩種回撤，再各自取最大值。日終資料可能漏掉盤中下跌，所有情境應採相同取樣頻率。
+設 C 為期初本金，E 為當下權益，H 為截至該刻的最高權益，初值為 C。權益走過 100 → 80 → 200 → 170 時，`max(100 × (H−E)/H)` 在第一次下跌達 20%，`max(100 × (H−E)/C)` 在第二次下跌達 30%。兩個最大值要分開計算。
 
-| 權益路徑 100 → 80 → 200 → 170 | 公式 | 最大值 |
-| --- | --- | --- |
-| 相對權益高點回撤 | `max(100 × (H − E) / H)` | 第一次下跌時達 20% |
-| 回撤金額占期初本金 | `max(100 × (H − E) / C)` | 第二次下跌時達 30% |
+`summary.resilience.first_hit_multiple` 記錄相對高點的首次觸及，`first_capital_hit_multiple` 記錄回撤金額占期初本金的首次觸及。1 代表基準已觸及，`null` 代表已測點沒有觀察到觸及。請同時查 `missing`、`inactive`、`low_participation` 和 `missing_capital_multiples`。
 
-在 `summary.resilience` 比較 `first_hit_multiple` 與 `first_capital_hit_multiple`。數字 1 表示基準已觸及，`null` 表示尚未觀測到觸及。請一併檢查 `missing`、`inactive`、`low_participation` 和 `missing_capital_multiples`。後續回撤縮小，仍保留較早的觸及紀錄。
-
-`risk_control.current_multiple` 要用同一參考基準量測。若目前波動高於有交易的最高測點，`outside_range` 與 `revalidation_required` 會變為 true，必要時應加測超過 10 倍的情境。程式不連線監控即時行情，沒提供目前波動時，`outside_range` 為未知。
-
-## 6. 解讀評分結果
+## 6. 解讀分數、評級及實盤判斷
 
 | 原始等級 | A+ | A | B+ | B | C+ | C | D |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 最低分數 | 93 | 85 | 78 | 70 | 62 | 55 | 0 |
 
-`quality_grade` 取原始等級與所有適用上限中最低的一級，保留數字總分及 `raw_grade`。最大初始風險涵蓋基準和全部情境。下表的波動回撤限制適用於所有大於 1 倍的波動測點，兩種回撤取較大者。
+`raw_grade` 取決於數字總分。`quality_grade` 套用所有限制中最嚴格的一級，數字總分不變。最大初始風險涵蓋基準和全體情境。波動回撤取各波動情境的兩種回撤中較高者。
 
-| 評級上限 | 符合任一條件即適用 |
+| 最高級別 | 可能觸發的情形 |
 | --- | --- |
-| B+ | 僅歷史驗證、缺 DSR 或 PBO、缺 G 層或保證金必要證據、風險上限未驗證、G 低於 12/15，或最大初始風險 >3% |
-| B | 參數未凍結、交易少於 100 筆、PBO ≥50%、最大初始風險超過預算或 >5%、波動回撤 >25%，或目前波動高於有交易的最高測點 |
-| C | 資金檢查失敗、假設保證金需求超過權益、模擬破產率 ≥5%、最大初始風險 >10%，或波動回撤 >40% |
-| D | 最大初始風險 >20%，或波動回撤 >60% |
+| B+ | 僅有歷史驗證、缺 DSR 或 PBO、必要壓測或保證金證據不足、風險上限未驗證、G 低於 12/15 或最大初始風險 >3% |
+| B | 參數未凍結、交易少於 100 筆、PBO ≥50%、初始風險超出預算或 >5%、波動回撤 >25% 或目前波動超過 `range_limit` |
+| C | 資金檢查失敗、假設保證金需求超過權益、模擬破產率 ≥5%、初始風險 >10% 或波動回撤 >40% |
+| D | 初始風險 >20% 或波動回撤 >60% |
 
-**驗證可信度**衡量證據覆蓋程度。統計與穩健性占 30 分，G 層 19 項證據合計 10 分，交易執行 20 分，參數凍結 10 分，樣本筆數 10 分，驗證方式最高 20 分。實測失敗也有證據，可信度 76 分不能解讀為有 76% 的獲利機率。
+**驗證可信度**代表證據覆蓋。統計與穩健性占 30 分、G 層 19 項合計 10 分、執行 20 分、參數凍結 10 分、樣本筆數 10 分、驗證方式最高 20 分。已確認的失敗也有證據，不能據此推算未來獲利機率。
 
-### 什麼時候不給分？
-
-任一情境確認資金不足，或相對高點回撤達 100%，即使還有其他必填欄位缺漏也會先否決評分。若權益曾累積獲利，回撤金額等於期初本金時仍可能有正權益。
-
-其他否決條件包括未計成本、前視檢查為假、缺乏樣本外驗證、規則不清、已知偏誤、同棒收盤成交、`validation=none`、資料不足一年、少於 30 筆交易、費後期望值不為正、獲利因子低於 1.1，或基準回撤超過 50%。未知欄位請保留 null，讓程式列出缺少的必填資料。
+**未評分的情形**　情境確認資金不足或高點回撤達 100% 會優先否決。其他否決條件包括未計成本、前視檢查失敗、缺樣本外驗證、規則不清、已知偏誤、同棒收盤成交、`validation=none`、不足一年或 30 筆、費後期望值非正、獲利因子低於 1.1 或基準回撤超過 50%。
 
 | 退出碼 | 狀態 | 如何處理 |
 | --- | --- | --- |
@@ -195,22 +256,44 @@ volatility,10,28,900,35,2,false,29,12,13.2
 | 1 | `incomplete` 或 `veto` | 沒有數字分數，查看 `missing` 或 `veto`。 |
 | 2 | `invalid` | 修正型別、重複欄位、單位或矛盾資料。JSON 錯誤輸出至 stderr。 |
 
-**實盤判斷**　`not_ready` 代表已被否決或執行檢查有失敗項目。`insufficient_evidence` 代表還須補證、處理評級上限或警訊，或補做前瞻驗證。`manual_review` 須有前瞻驗證、檢查完整且沒有未解問題，代表可以交由人工審查。工具不會授權交易。
+- `not_ready` 表示遭否決或有執行檢查失敗，須先處理失敗原因。
+- `insufficient_evidence` 表示尚需補證、釐清警訊或評級限制，或完成前瞻驗證。
+- `manual_review` 表示已有前瞻資料、執行檢查完整、未留待解問題，可交人工審查。工具不會核准實盤。
 
-## 7. 升級與驗證
+## 7. 從固定倍數升級與驗證
 
-從 3.1 升級時，請補跑 5 倍及 10 倍，填入兩個槓桿欄位。適用時也要補上基準保證金設定。舊七欄與八欄檔案仍能讀取，缺少必要觀測值時，受影響項目無法得分。零成交情境的淨利、回撤、風險及已提供的兩項槓桿均須為零。未測情境請省略。重現舊報告要使用原版本，跨策略比較則用同一套規則重算。
+舊資料沒有原行情時，請保留固定倍數並標記自適應壓測尚未驗證。**不要把舊結果加上識別碼後當成新重播。** 固定格式省略 `plan_id` 與 `--volatility-plan`，報告顯示 `mode=fixed`。下方是標準範例的固定 10 倍紀錄。
+
+```csv
+kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage
+volatility,10,28,900,35,2,false,29,12,13.2
+```
+
+從 3.1 或更早版本升級時，補跑等級 5 和 10，提供基準及各波動情境所需的槓桿、保證金與回撤。舊七欄和八欄 CSV 可讀，缺證會影響分數。保留原版本以重現歷史報告。下列對照能檢查固定匯入是否仍正常。
+
+```sh
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/volatility-stress.csv --json
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/margin-stress.csv --json
+```
+
+| 合成資料 | F／10 | G／15 | 分數與評級 | 造成差異的條件 |
+| --- | ---: | ---: | --- | --- |
+| [標準範例](skill/templates/scenarios-example.csv) | 6 | 13.8 | 63.8/100 · C+ | 基準回撤已觸及 10% 和 20%，以 30% 為門檻的三關都通過。 |
+| [2 倍時風險超標](examples/volatility-stress.csv) | 6 | 7.4 | 57.4/100 · C | 最大單筆初始風險達 2.1%，超過 2% 預算。本金回撤觸及 30%。 |
+| [10 倍時保證金吃緊](examples/margin-stress.csv) | 4 | 13.8 | 61.8/100 · C | 開倉槓桿升至 22 倍。按範例假設的 5% 計算，原始保證金需求達權益的 110%。 |
+
+兩組對照都有正淨利。第二組超出預算使 G1 少 4 分、G2 少 0.6 分，本金回撤達門檻使 G3 少 1.8 分。第三組 F1 少 2 分。三組覆蓋率同為 76.0/100。
 
 ```sh
 python -B -X utf8 -m unittest discover -s tests -v
 python -B -X utf8 -m unittest discover -s skill/tests -v
 ```
 
-兩組測試都從倉庫根目錄執行。[倉庫測試](tests/)檢查命令列、文件及範例，[技能內附測試](skill/tests/)檢查門檻邊界、舊版輸入及保證金判定。回報問題時，請在 [Issues](https://github.com/HsinPu/trading-strategy-scorecard/issues) 提供 Python 版本、操作指令和能重現問題的最小合成資料。請勿上傳帳戶資訊。
+[倉庫測試](tests/)核對雙語指令、範例、評分表與來源。[技能測試](skill/tests/)涵蓋歷史窗隔離、倍數上下限、識別碼、舊版相容與保證金邊界。如需[回報問題](https://github.com/HsinPu/trading-strategy-scorecard/issues)，請提供 Python 版本、指令與最小合成輸入，避免上傳帳戶資料。
 
 ## 8. 參考來源與授權
 
-以下 16 筆來源用於理解績效指標、統計方法和回測結果。[來源存檔索引](docs/README.md)保留原始出處。**各項配分、評級上限、波動測點、範例保證金費率和實盤判定規則均由本專案設定**，尚未經跨市場校準。
+下列 16 筆來源及[原始資料索引](docs/README.md)保留績效指標、統計方法與回測解讀的背景。逐場波幅公式、5／60 場視窗、調整上下限、配分、評級門檻與範例費率由本專案設定，尚未經跨市場校準。
 
 | 出處 | 參考主題 | 本機存檔 |
 | --- | --- | --- |

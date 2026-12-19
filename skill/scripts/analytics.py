@@ -270,7 +270,7 @@ def stress(path,net):
 def scenario_rows(path):
     """Read one actual engine rerun per unique kind and multiple."""
     data = rows(path, COLUMNS, extra=True)
-    if set(data[0]).difference(COLUMNS, (CAPITAL_DD, *EXPOSURES)):
+    if set(data[0]).difference(COLUMNS, (CAPITAL_DD, *EXPOSURES, "plan_id")):
         raise ValueError("unknown scenario columns")
     for row in data:
         for key in (CAPITAL_DD, *EXPOSURES):

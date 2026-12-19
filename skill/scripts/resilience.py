@@ -1,6 +1,7 @@
 """Layer G. Pure policy on trade evidence and external engine reruns."""
 import math
 from statistics import median
+from adaptive import GRID, describe, validate_plan
 from margin import EXPOSURES, check_exposures, margin_screen, validate_margin
 
 LABELS = ("initial_risk_limit", "volatility_adaptation", "reverse_stress",
@@ -9,7 +10,6 @@ FIELDS = ("budget_pct", "limit_verified", "p95_pct", "max_pct",
           "early_median_pct", "recent_median_pct", "current_multiple", "scenarios")
 COLUMNS = ("kind", "multiple", "drawdown_pct", "net", "trades", "max_risk_pct",
            "capital_shortfall")
-GRID = (1.5, 2, 3, 5, 10)
 DD_LIMITS = (10, 20, 30, 30, 30)
 CAPITAL_DD = "drawdown_capital_pct"
 COVERAGE_ITEMS = 6 + len(GRID) + 2 + 1 + len(GRID)
@@ -68,7 +68,7 @@ def finite(v):
 def validate_risk(r):
     if r is None:
         return
-    if not isinstance(r, dict) or set(r).difference(FIELDS, (CAPITAL_DD, "margin_stress")):
+    if not isinstance(r, dict) or set(r).difference(FIELDS, (CAPITAL_DD, "margin_stress", "volatility_plan")):
         raise ValueError("risk_control must be an object with supported keys")
     validate_capital_dd(r.get(CAPITAL_DD))
     validate_margin(r.get("margin_stress"), finite)
@@ -86,12 +86,12 @@ def validate_risk(r):
             raise ValueError(f"{k} exceeds max_pct")
     scenarios = r.get("scenarios")
     if scenarios is None:
-        return
+        scenarios = []
     if not isinstance(scenarios, list):
         raise ValueError("scenarios expects a list")
     seen = set()
     for row in scenarios:
-        if not isinstance(row, dict) or set(row) - {CAPITAL_DD, *EXPOSURES} != set(COLUMNS):
+        if not isinstance(row, dict) or set(row) - {CAPITAL_DD, *EXPOSURES, "plan_id"} != set(COLUMNS):
             raise ValueError(f"scenario requires {COLUMNS}")
         if row["kind"] not in ("volatility", "gap", "execution"):
             raise ValueError("unknown scenario kind")
@@ -113,6 +113,8 @@ def validate_risk(r):
         check_exposures(row, finite, active=n > 0)
         if row["net"] < 0 and not row["drawdown_pct"]:
             raise ValueError("loss with zero drawdown")
+
+    validate_plan(r.get("volatility_plan"), scenarios)
 
 
 def shortfalls(m):
@@ -233,14 +235,17 @@ def assess(m):
     if drift is not None and drift > 2:
         notes.append("Recent median risk exceeds twice the early median. Revalidate exposure.")
     current = r.get("current_multiple")
-    beyond = bool(current and current > max(active, default=1))
+    schedule = describe(r.get("volatility_plan"), active)
+    if any(not group["adaptive"] for group in schedule.get("groups", {}).values()):
+        notes.append("No adaptive observations for at least one session type. Extend the history.")
+    beyond = bool(current and current > schedule["range_limit"])
     if beyond:
         notes.append("Current volatility exceeds the active test range. Revalidate.")
         caps["volatility outside test range"] = "B"
     if missing:
         caps["stress evidence incomplete"] = "B+"
     ratios = dict(G1=g1, G2=g2, G3=g3, G4=g4, G5=g5)
-    report = dict(required_multiples=list(GRID), g2_pass=g2_pass, g3_pass=g3_pass,
+    report = dict(volatility_schedule=schedule, required_multiples=list(GRID), g2_pass=g2_pass, g3_pass=g3_pass,
                   margin_stress=margin, first_hit_multiple=first, first_capital_hit_multiple=cash_first,
                   missing_capital_multiples=unknown, volatility_risk_limit_pct=limit,
                   volatility_over_limit=over, tested_multiples=sorted(grid),

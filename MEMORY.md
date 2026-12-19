@@ -15,3 +15,6 @@
 
 - v3.2.0 adds two required volatility runs. A fixture with 200 baseline trades needs at least 40 trades in every required run. An intermediate breach at 8× affects the 10× checkpoint even if the 10× observation recovers. Confirm both the original capital check and the effective F1 decision.
 - The 16 archived publications are the shared bibliography for both languages. Official exchange links describe contract mechanics. Example rates, score weights and grade ceilings are local research assumptions.
+
+- v3.3.0 uses the five latest completed ranges and the previous 60 within each group. Keep the unrounded synthetic close across factor changes. A constant schedule should reproduce the fixed control under the same initial price and rounding convention. Test prefix stability and isolation between groups.
+- In the two-group synthetic fixture, level 3 ends at 2× for day and 5× for night. Level 10 spans 5.5× to 19×. The current-ratio check uses 5.5×. Rebuild the plan after changing the ranges or levels and regenerate the tagged synthetic batch. A matching identifier alone cannot verify engine reruns.

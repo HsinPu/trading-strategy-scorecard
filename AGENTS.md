@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard v3.2.0
+# Trading Strategy Scorecard v3.3.0
 
 Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/scorecard.md) for Codex, Hermes, Claude Code, Gemini CLI, Copilot, Cursor and Aider. Run from skill/ or prefix scripts and templates with skill/ from this root.
 
@@ -8,5 +8,7 @@ Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/score
 - Run `python -B -X utf8 -m unittest discover -s tests -v` and `python -B -X utf8 -m unittest discover -s skill/tests -v` before release. Publish synthetic fixtures only. See [MEMORY.md](MEMORY.md).
 - Keep both READMEs aligned by section. Check commands, CSV headers, profile names, scoring thresholds and link targets in both languages before publishing.
 - See [G](skill/references/resilience.md). Preserve grade caps and capital vetoes in CLI and library tests. Distinguish declared bounds, observed risk and independent engine reruns. Do not extrapolate a safe operating range.
-- In v3.2.0, report peak and opening-capital drawdown crossings separately. Preserve earlier crossings at intermediate multiples. Check each active volatility run against the lower of the declared budget and 3%. Keep missing capital marks explicit in migration tests.
-- Require 1.5×, 2×, 3×, 5× and 10× volatility reruns. Compare original and effective F1 evidence in `summary.resilience.margin_stress`. Keep hypothetical margin utilization separate from the engine's confirmed funding shortfall. Recheck both languages against the seven layer weights, execution profiles, synthetic examples and source index.
+- In v3.3.0, report peak and opening-capital drawdown crossings separately. Preserve earlier crossings at intermediate multiples. Check each active volatility run against the lower of the declared budget and 3%. Keep missing capital marks explicit in migration tests.
+- Require volatility reruns at levels 1.5, 2, 3, 5 and 10. Compare original and effective F1 evidence in `summary.resilience.margin_stress`. Keep hypothetical margin utilization separate from the engine's confirmed funding shortfall. Recheck both languages against the seven layer weights, execution profiles, synthetic examples and source index.
+
+- For new studies use scripts/adaptive.py from skill/ on original session ranges. Freeze factors before the current range enters its group. Replay each level in the source engine with the matching plan_id, then supply --scenarios and --volatility-plan. Report actual factors, warmup counts and range_limit separately from level labels. Identify untagged controls as fixed. Keep synthetic fixtures separate from research evidence.
