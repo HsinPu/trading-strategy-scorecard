@@ -11,4 +11,7 @@
 - v3.0.0 uses seven layers. CSV trade risk uses opening capital. Supplied scenario rows replace the complete JSON array. Distinguish inactive, missing, adverse and insolvent scenarios. First observed crossings can occur before larger multiples recover. Recompute earlier reports under one version before comparing.
 
 - v3.1.0 needs two independent drawdown maxima from the same equity series. A 100 → 80 → 200 → 170 path gives 20% versus peak and 30% versus opening capital. Keep the peak-based insolvency veto separate. Test the seven-column import, missing capital marks and a profitable over-budget observation.
-- Validate both READMEs against the implemented grade thresholds and scenario header. The two synthetic CSVs change just risk and capital drawdown at 2×. Distinguish their within-version score difference from the policy change across versions.
+- Validate both READMEs against the implemented grade thresholds and scenario header. The volatility example changes risk and capital drawdown at 2×. The margin example changes both leverage columns at 10×. Distinguish their within-version score difference from the policy change across versions.
+
+- v3.2.0 adds two required volatility runs. A fixture with 200 baseline trades needs at least 40 trades in every required run. An intermediate breach at 8× affects the 10× checkpoint even if the 10× observation recovers. Confirm both the original capital check and the effective F1 decision.
+- The 16 archived publications are the shared bibliography for both languages. Official exchange links describe contract mechanics. Example rates, score weights and grade ceilings are local research assumptions.

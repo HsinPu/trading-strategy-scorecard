@@ -13,7 +13,7 @@ SKILL = ROOT / "skill"
 sys.path.insert(0, str(SKILL / "scripts"))
 from scorecard import render, score
 from resilience import trade_risk
-from model import GRADES, PROFILES, VERSION
+from model import GRADES, LAYER_MAX, POINTS, PROFILES, VERSION
 
 
 class RiskTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class RiskTests(unittest.TestCase):
         self.risk = self.m["risk_control"]
         self.risk["drawdown_capital_pct"] = 8
         self.rows = self.risk["scenarios"]
-        for s, d in zip(self.rows, [9, 18, 29]):
+        for s, d in zip(self.rows, [9, 18, 21, 23, 25]):
             s["drawdown_pct"] = s["drawdown_capital_pct"] = d
 
     def run_cli(self, *args, code=0):
@@ -37,7 +37,7 @@ class RiskTests(unittest.TestCase):
         return json.loads(p.stderr if code == 2 else p.stdout)
 
     def test_release(self):
-        self.assertEqual(VERSION, "3.1.0")
+        self.assertEqual(VERSION, "3.2.0")
         self.assertEqual((ROOT / "VERSION").read_text().strip(), VERSION)
         for f in ("README.md", "README.zh-TW.md", "skill/SKILL.md", "skill/references/scorecard.md"):
             self.assertIn(VERSION, (ROOT / f).read_text(encoding="utf8"))
@@ -59,7 +59,7 @@ class RiskTests(unittest.TestCase):
             if f.startswith("README"):
                 headings.append(text.count("\n## "))
                 commands.append(re.findall(r"^```sh\n(.*?)^```", text, re.M | re.S))
-                self.assertIn("63.0/100", text)
+                self.assertIn("63.8/100", text)
                 self.assertIn("76.0/100", text)
                 self.assertIn(f"git clone --branch v{VERSION} ", text)
                 self.assertIn(header[0], text)
@@ -68,10 +68,43 @@ class RiskTests(unittest.TestCase):
                 for column in (1, 0):
                     self.assertIn(" | " + " | ".join(str(g[column]) for g in GRADES) + " |", text)
                 self.assertIn("--scenarios examples/volatility-stress.csv --json", text)
-                self.assertIn("57.0/100", text)
+                self.assertIn("57.4/100", text)
+                self.assertIn("--scenarios examples/margin-stress.csv --json", text)
+                self.assertIn("61.8/100", text)
+                for source in (ROOT / "docs/references").iterdir():
+                    if source.suffix in (".md", ".pdf"):
+                        self.assertIn(f"](docs/references/{source.name})", text)
+                for link in re.findall(r"https://[^)\s]+", (SKILL / "references/scorecard.md").read_text(encoding="utf8")):
+                    self.assertIn(link.rstrip("/"), text)
+                self.assertIn("https://www.taifex.com.tw/cht/5/margingReqIndexFut?menuid1=12", text)
+                self.assertIn("https://www.taifex.com.tw/cht/2/tX", text)
                 self.assertIn("-m unittest discover -s skill/tests -v", text)
         self.assertEqual(headings[0], headings[1])
         self.assertEqual(commands[0], commands[1])
+
+    def test_readme_scoring_tables(self):
+        docs = [(ROOT / f).read_text(encoding="utf8") for f in ("README.md", "README.zh-TW.md")]
+        for text in docs:
+            for key, maximum in LAYER_MAX.items():
+                row = next(s for s in text.splitlines() if s.startswith(f"| {key} · "))
+                cells = row.split("|")
+                self.assertEqual(int(cells[2]), maximum)
+                points = [p for name, p in POINTS.items() if name.startswith(key)]
+                self.assertEqual([int(n) for n in re.findall(r"\d+", cells[3])], points)
+            for profile, checks in PROFILES.items():
+                fields = [profile, *checks.split(",")[:5]]
+                self.assertIn("| " + " | ".join(f"`{f}`" for f in fields) + " |", text)
+            example = (SKILL / "templates/scenarios-example.csv").read_text().splitlines()
+            self.assertIn(example[0] + "\n" + example[5], text)
+            margin = json.loads(re.search(r"```json\n(.*?)\n```", text, re.S).group(1))
+            self.assertEqual(margin["margin_stress"], self.risk["margin_stress"])
+        for pattern in (r"\]\(([^)]+)\)", r"```[^\n]*\n.*?\n```", r"^#+ "):
+            parts = [re.findall(pattern, text, re.M | re.S) for text in docs]
+            if pattern.startswith(r"\]"):
+                # Language switch, localized G guide and translated text around links.
+                parts = [[p for p in links if not p.startswith(("README", "skill/references/resilience"))]
+                         for links in parts]
+            self.assertEqual(parts[0], parts[1])
 
     def test_published_volatility_example(self):
         csv_file = ROOT / "examples/volatility-stress.csv"
@@ -79,8 +112,8 @@ class RiskTests(unittest.TestCase):
         higher = json.loads(self.sample.read_text(encoding="utf8"))
         higher["risk_control"]["scenarios"][1].update(max_risk_pct=2.1, drawdown_capital_pct=30)
         self.assertEqual(r["summary"], score(higher)["summary"])
-        self.assertEqual([r["scores"][f"G{i}"] for i in range(1, 6)], [0, 2, 0, 3, 2])
-        self.assertEqual((r["summary"]["overall_score"], r["grade"], r["confidence"]), (57, "C", 76))
+        self.assertEqual([r["scores"][f"G{i}"] for i in range(1, 6)], [0, 2.4, 0, 3, 2])
+        self.assertEqual((r["summary"]["overall_score"], r["grade"], r["confidence"]), (57.4, "C", 76))
         g = r["summary"]["resilience"]
         self.assertEqual(g["volatility_risk_limit_pct"], 2)
         self.assertEqual(g["volatility_over_limit"], [2])
@@ -88,22 +121,33 @@ class RiskTests(unittest.TestCase):
         self.assertEqual(g["first_capital_hit_multiple"]["30"], 2)
         self.assertTrue(g["revalidation_required"])
 
+    def test_published_margin_example(self):
+        r = self.run_cli(self.sample, "--scenarios", ROOT / "examples/margin-stress.csv")
+        g = r["summary"]["resilience"]["margin_stress"]
+        self.assertEqual(g["over_capacity"], [10])
+        self.assertEqual(g["observations"][-1], dict(multiple=10, initial_pct=110, maintenance_pct=92))
+        self.assertTrue(g["declared_capital_check"])
+        self.assertFalse(g["effective_capital_check"])
+        self.assertEqual((r["total"], r["grade"], r["confidence"]), (61.8, "C", 76))
+        self.assertEqual((r["layers"]["F"], r["layers"]["G"]), (4, 13.8))
+        self.assertEqual(r["summary"]["execution"]["failed"], ["capital", "delay"])
+
     def test_legacy_cli_with_and_without_new_evidence(self):
         rows = (SKILL / "templates/scenarios-example.csv").read_text().splitlines()
         with tempfile.TemporaryDirectory() as tmp:
             metrics, csv = Path(tmp) / "metrics.json", Path(tmp) / "rows.csv"
             legacy = json.loads(self.sample.read_text(encoding="utf8"))
             risk = legacy["risk_control"]
-            del risk["drawdown_capital_pct"]
+            del risk["drawdown_capital_pct"], risk["margin_stress"]
             for row in risk["scenarios"]:
-                del row["drawdown_capital_pct"]
+                del row["drawdown_capital_pct"], row["entry_leverage"], row["holding_leverage"]
             metrics.write_text(json.dumps(legacy), encoding="utf8")
-            csv.write_text("".join(row.rsplit(",", 1)[0] + "\n" for row in rows), encoding="utf8")
+            csv.write_text("".join(",".join(row.split(",")[:7]) + "\n" for row in rows), encoding="utf8")
             r = self.run_cli(metrics, "--scenarios", csv)
             self.assertEqual(r["summary"], self.run_cli(metrics)["summary"])
-            self.assertEqual((r["scores"]["G3"], r["confidence"]), (0, 73.3))
+            self.assertEqual((r["scores"]["G3"], r["confidence"]), (0, 72.8))
             self.assertEqual(r["summary"]["overall_score"], 62)
-            self.assertEqual(r["resilience"]["missing_capital_multiples"], [1, 1.5, 2, 3])
+            self.assertEqual(r["resilience"]["missing_capital_multiples"], [1, 1.5, 2, 3, 5, 10])
             self.assertEqual(r["caps"]["stress evidence incomplete"], "B+")
             self.assertEqual(self.run_cli(self.sample, "--scenarios", csv)["scores"]["G3"], 0)
             csv.write_text("\n".join(rows).replace("false,24", "false,", 1), encoding="utf8")
@@ -117,7 +161,7 @@ class RiskTests(unittest.TestCase):
         del self.m["risk_control"]
         old = score(self.m)
         self.assertEqual(old["layers"]["G"], 0)
-        self.assertEqual(len(old["resilience"]["missing"]), 15)
+        self.assertEqual(len(old["resilience"]["missing"]), 19)
         self.assertEqual(old["confidence"], good["confidence"] - 10)
         self.assertEqual(old["caps"]["stress evidence incomplete"], "B+")
         self.assertEqual(old["summary"]["live_decision"], "insufficient_evidence")
@@ -142,7 +186,8 @@ class RiskTests(unittest.TestCase):
         self.risk.update(budget_pct=6)
         for limit, cap in [(3, None), (3.01, "B+"), (5, "B+"), (5.01, "B")]:
             self.rows[1]["max_risk_pct"] = limit
-            self.assertEqual(list(score(self.m)["caps"].values())[-1:] or [None], [cap])
+            caps = score(self.m)["caps"]
+            self.assertEqual(caps.get("risk over budget or 5%") or caps.get("peak risk > 3%"), cap)
         self.risk["budget_pct"] = 2
         self.rows[1]["max_risk_pct"] = 2
         for dd, cap in [(25, None), (25.01, "B"), (40, "B"), (40.01, "C")]:
@@ -156,7 +201,8 @@ class RiskTests(unittest.TestCase):
         self.rows.reverse()
         r = score(self.m)
         self.assertEqual(r["resilience"]["first_hit_multiple"], {"10": 1.75, "20": 1.75, "30": 8})
-        self.assertEqual(r["scores"]["G3"], 2)
+        self.assertEqual(r["resilience"]["g3_pass"], [1.5, 3, 5])
+        self.assertEqual(r["scores"]["G3"], 1.8)
         self.assertEqual(r["resilience"]["adverse"], ["volatility@8x"])
         self.assertIn("首次觀測於 8x", render(r))
         self.assertEqual(r["summary"]["live_decision"], "insufficient_evidence")
@@ -166,21 +212,22 @@ class RiskTests(unittest.TestCase):
         r = score(self.m)
         self.assertEqual(r["scores"]["G3"], 0)
         self.assertIsNone(r["resilience"]["first_hit_multiple"]["30"])
-        self.assertEqual(r["scores"]["G2"], 2)
+        self.assertEqual(r["scores"]["G2"], 2.4)
         self.assertIn("volatility@1.5x", r["missing"])
         self.assertIn("G below 12/15", r["caps"])
 
     def test_inactive_and_thin(self):
-        self.rows[2].update(trades=0, net=0, drawdown_pct=0, drawdown_capital_pct=0, max_risk_pct=0)
+        self.rows[2].update(trades=0, net=0, drawdown_pct=0, drawdown_capital_pct=0,
+                            max_risk_pct=0, entry_leverage=0, holding_leverage=0)
         self.risk["current_multiple"] = 2.1
         r = score(self.m)
-        self.assertEqual(r["scores"]["G2"], 2)
-        self.assertEqual(r["scores"]["G3"], 2)
-        self.assertTrue(r["resilience"]["outside_range"])
+        self.assertEqual(r["scores"]["G2"], 2.4)
+        self.assertEqual(r["scores"]["G3"], 1.2)
+        self.assertFalse(r["resilience"]["outside_range"])
         self.assertEqual(r["resilience"]["inactive"], ["volatility@3x"])
-        self.rows[2].update(trades=1, net=2, max_risk_pct=1)
+        self.rows[2].update(trades=1, net=2, max_risk_pct=1, entry_leverage=1, holding_leverage=1)
         r = score(self.m)
-        self.assertEqual(r["scores"]["G3"], 2)
+        self.assertEqual(r["scores"]["G3"], 1.2)
         self.assertEqual(r["resilience"]["low_participation"], ["volatility@3x"])
         self.assertEqual(r["summary"]["live_decision"], "insufficient_evidence")
 
@@ -188,7 +235,7 @@ class RiskTests(unittest.TestCase):
         for factor, points in ((1.5, 2), (1.51, 1), (2, 1), (2.01, 0)):
             self.risk.update(early_median_pct=.5, recent_median_pct=.5 * factor)
             self.assertEqual(score(self.m)["scores"]["G5"], points)
-        self.risk["current_multiple"] = 3.1
+        self.risk["current_multiple"] = 10.1
         r = score(self.m)
         self.assertIn("volatility outside test range", r["caps"])
         self.assertTrue(r["summary"]["resilience"]["revalidation_required"])

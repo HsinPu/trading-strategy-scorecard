@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from itertools import combinations, groupby
 from pathlib import Path
+from margin import EXPOSURES
 from resilience import CAPITAL_DD, COLUMNS, trade_risk
 
 YEAR = 365.25
@@ -269,11 +270,12 @@ def stress(path,net):
 def scenario_rows(path):
     """Read one actual engine rerun per unique kind and multiple."""
     data = rows(path, COLUMNS, extra=True)
-    if set(data[0]).difference(COLUMNS, (CAPITAL_DD,)):
+    if set(data[0]).difference(COLUMNS, (CAPITAL_DD, *EXPOSURES)):
         raise ValueError("unknown scenario columns")
     for row in data:
-        if CAPITAL_DD in row:
-            row[CAPITAL_DD] = number(row[CAPITAL_DD])
+        for key in (CAPITAL_DD, *EXPOSURES):
+            if key in row:
+                row[key] = number(row[key])
         for key in ("multiple", "drawdown_pct", "net", "max_risk_pct"):
             row[key] = number(row[key])
         row["trades"] = int(row["trades"])

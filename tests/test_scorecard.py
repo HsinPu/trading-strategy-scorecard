@@ -49,7 +49,7 @@ class ScoreTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "scripts/scorecard.py",
                                str(self.sample), str(self.sample)], cwd=SKILL,
                               capture_output=True, encoding="utf-8", check=True)
-        self.assertEqual(proc.stdout.count("整體得分  63.0/100"), 2)
+        self.assertEqual(proc.stdout.count("整體得分  63.8/100"), 2)
         self.assertEqual(proc.stdout.count("能否實盤"), 2)
         tail = proc.stdout.split("整體評估")[-1]
         for text in ("策略品質  C+ 級", "驗證可信度  76.0/100", "交易執行  6.0/10",
@@ -57,7 +57,14 @@ class ScoreTests(unittest.TestCase):
             self.assertIn(text, tail)
         self.assertIn("目前不宜實盤", tail.strip().splitlines()[-1])
 
+    def set_passing_volatility_drawdowns(self):
+        for row in self.m["risk_control"]["scenarios"]:
+            if row["kind"] == "volatility":
+                # The forward fixtures use up to 200 trades. Each run needs at least 40.
+                row.update(trades=max(40, row["trades"]), drawdown_pct=23, drawdown_capital_pct=24)
+
     def test_decision_after_reconciliation(self):
+        self.set_passing_volatility_drawdowns()
         m = dict(self.m, validation="forward", trades=150, mc_margin_rate=0,
                  execution=dict.fromkeys(self.m["execution"], True))
         r = score(m)
@@ -103,7 +110,7 @@ class ScoreTests(unittest.TestCase):
 
     def test_example(self):
         r=self.run_cli(self.sample)
-        self.assertEqual((r["total"],r["grade"],r["confidence"]),(63.0,"C+",76.0))
+        self.assertEqual((r["total"],r["grade"],r["confidence"]),(63.8,"C+",76.0))
         self.assertEqual(r['failed'],["delay"])
         self.assertEqual(len(r["scores"]),33)
         self.assertEqual(sum(POINTS.values()),100)
@@ -138,6 +145,7 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(self.run_cli(self.sample,"--trades","x",status=2)["status"],"invalid")
 
     def test_grade_and_coverage(self):
+        self.set_passing_volatility_drawdowns()
         m=dict(self.m, trades=200, profit_factor=3, excess_return_pp=22, expectancy_r=.6,
                max_drawdown_pct=6, drawdown_duration_months=1, worst_month_pct=-2,
                max_losing_streak=2, sharpe=2.6, t_stat=4.50, sortino=3.2, calmar=2,

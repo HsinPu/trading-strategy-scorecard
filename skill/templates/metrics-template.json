@@ -51,6 +51,12 @@
     "recent_median_pct": null,
     "current_multiple": null,
     "scenarios": null,
-    "drawdown_capital_pct": null
+    "drawdown_capital_pct": null,
+    "margin_stress": {
+      "initial_rate_pct": null,
+      "maintenance_rate_pct": null,
+      "entry_leverage": null,
+      "holding_leverage": null
+    }
   }
 }

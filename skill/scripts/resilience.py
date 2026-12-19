@@ -1,6 +1,7 @@
 """Layer G. Pure policy on trade evidence and external engine reruns."""
 import math
 from statistics import median
+from margin import EXPOSURES, check_exposures, margin_screen, validate_margin
 
 LABELS = ("initial_risk_limit", "volatility_adaptation", "reverse_stress",
           "gap_and_execution", "risk_drift")
@@ -8,7 +9,8 @@ FIELDS = ("budget_pct", "limit_verified", "p95_pct", "max_pct",
           "early_median_pct", "recent_median_pct", "current_multiple", "scenarios")
 COLUMNS = ("kind", "multiple", "drawdown_pct", "net", "trades", "max_risk_pct",
            "capital_shortfall")
-GRID = (1.5, 2, 3)
+GRID = (1.5, 2, 3, 5, 10)
+DD_LIMITS = (10, 20, 30, 30, 30)
 CAPITAL_DD = "drawdown_capital_pct"
 COVERAGE_ITEMS = 6 + len(GRID) + 2 + 1 + len(GRID)
 
@@ -66,9 +68,10 @@ def finite(v):
 def validate_risk(r):
     if r is None:
         return
-    if not isinstance(r, dict) or set(r).difference(FIELDS, (CAPITAL_DD,)):
+    if not isinstance(r, dict) or set(r).difference(FIELDS, (CAPITAL_DD, "margin_stress")):
         raise ValueError("risk_control must be an object with supported keys")
     validate_capital_dd(r.get(CAPITAL_DD))
+    validate_margin(r.get("margin_stress"), finite)
     for k in FIELDS:
         v = r.get(k)
         if v is None or k == "scenarios":
@@ -88,7 +91,7 @@ def validate_risk(r):
         raise ValueError("scenarios expects a list")
     seen = set()
     for row in scenarios:
-        if not isinstance(row, dict) or set(row) - {CAPITAL_DD} != set(COLUMNS):
+        if not isinstance(row, dict) or set(row) - {CAPITAL_DD, *EXPOSURES} != set(COLUMNS):
             raise ValueError(f"scenario requires {COLUMNS}")
         if row["kind"] not in ("volatility", "gap", "execution"):
             raise ValueError("unknown scenario kind")
@@ -107,6 +110,7 @@ def validate_risk(r):
         if (n == 0 and (row["net"] or row["max_risk_pct"] or row["drawdown_pct"])) or (
                 n > 0 and row["max_risk_pct"] == 0):
             raise ValueError("scenario inconsistent with trade count")
+        check_exposures(row, finite, active=n > 0)
         if row["net"] < 0 and not row["drawdown_pct"]:
             raise ValueError("loss with zero drawdown")
 
@@ -154,6 +158,10 @@ def assess(m):
         caps["peak risk > 3%"] = "B+"
     if peak > 5 or breach:
         caps["risk over budget or 5%"] = "B"
+    if peak > 10:
+        caps["peak risk > 10%"] = "C"
+    if peak > 20:
+        caps["peak risk > 20%"] = "D"
     if breach:
         notes.append("Observed initial risk exceeds the declared budget. Recheck the limit.")
     g1 = 0
@@ -169,7 +177,8 @@ def assess(m):
     over = sorted(x for x in active if grid[x]["max_risk_pct"] > limit)
     if over:
         notes.append(f"Initial risk above {limit:g}% at " + ", ".join(f"{x:g}x" for x in over))
-    g2 = sum(profitable(grid[x]) for x in GRID if x in grid and x not in over) / len(GRID)
+    g2_pass = [x for x in GRID if x in grid and x not in over and profitable(grid[x])]
+    g2 = len(g2_pass) / len(GRID)
 
     # G3 requires both drawdown series. Preserve the original high-water diagnostics.
     path = [(1, m["max_drawdown_pct"])] + [(x, grid[x]["drawdown_pct"]) for x in active]
@@ -183,20 +192,29 @@ def assess(m):
     unknown = [x for x, dd in cash_path if dd is None]
     if any(x != 1 and x not in GRID for x in unknown):
         notes.append("Additional volatility observations lack capital drawdown.")
-    g3 = 0
-    for d, stop in zip(("10", "20", "30"), GRID):
+    g3_pass = []
+    for threshold, stop in zip(DD_LIMITS, GRID):
+        d = str(threshold)
         complete = all(x in active and 5 * grid[x]["trades"] >= m["trades"]
                        for x in GRID if x <= stop)
         below = all(hits[d] is None or hits[d] > stop for hits in (first, cash_first))
         if complete and below and not any(x <= stop for x in unknown):
-            g3 += 1
-    g3 /= len(GRID)
+            g3_pass.append(stop)
+    g3 = len(g3_pass) / len(GRID)
     for x, s in grid.items():
         worst = max(s["drawdown_pct"], s.get(CAPITAL_DD) or 0)
-        if x <= 2 and worst > 25:
-            caps["volatility <= 2x drawdown > 25%"] = "B"
-        if x <= 2 and worst > 40:
-            caps["volatility <= 2x drawdown > 40%"] = "C"
+        for threshold, grade in ((25, "B"), (40, "C"), (60, "D")):
+            if worst > threshold:
+                caps[f"volatility drawdown > {threshold}%"] = grade
+    margin = margin_screen(m["profile"], r, grid, GRID)
+    if margin:
+        if margin["missing"]:
+            caps["margin stress incomplete"] = "B+"
+            notes.append("Missing margin evidence: " + ", ".join(margin["missing"]))
+        if margin["over_capacity"]:
+            caps["projected margin exceeds equity"] = "C"
+            notes.append("Projected margin above equity at " +
+                         ", ".join(f"{x:g}x" for x in margin["over_capacity"]))
     for k in ("gap", "execution"):
         if not any(s["kind"] == k and s["multiple"] >= 2 for s in scenarios):
             missing.append(k + "@>=2x")
@@ -218,11 +236,12 @@ def assess(m):
     beyond = bool(current and current > max(active, default=1))
     if beyond:
         notes.append("Current volatility exceeds the active test range. Revalidate.")
-        caps["volatility outside test range"] = "B+"
+        caps["volatility outside test range"] = "B"
     if missing:
         caps["stress evidence incomplete"] = "B+"
     ratios = dict(G1=g1, G2=g2, G3=g3, G4=g4, G5=g5)
-    report = dict(first_hit_multiple=first, first_capital_hit_multiple=cash_first,
+    report = dict(required_multiples=list(GRID), g2_pass=g2_pass, g3_pass=g3_pass,
+                  margin_stress=margin, first_hit_multiple=first, first_capital_hit_multiple=cash_first,
                   missing_capital_multiples=unknown, volatility_risk_limit_pct=limit,
                   volatility_over_limit=over, tested_multiples=sorted(grid),
                   active_multiples=active, inactive=inactive, low_participation=thin,

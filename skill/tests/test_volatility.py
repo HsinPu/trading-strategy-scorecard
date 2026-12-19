@@ -1,4 +1,4 @@
-"""Synthetic checks for the v3.1 two-denominator volatility rules."""
+"""Synthetic checks for the v3.2 five-level volatility rules."""
 import datetime as dt
 import json
 import sys
@@ -20,7 +20,7 @@ class VolatilityTests(unittest.TestCase):
         self.r = self.m['risk_control']
         self.r.update(drawdown_capital_pct=8, budget_pct=3)
         self.rows = self.r['scenarios']
-        for s, d in zip(self.rows, (8, 16, 21)):
+        for s, d in zip(self.rows, (8, 16, 21, 22, 24)):
             s.update(drawdown_pct=d, drawdown_capital_pct=d + 1)
 
     def test_complete(self):
@@ -32,17 +32,17 @@ class VolatilityTests(unittest.TestCase):
 
     def test_risk_ceiling(self):
         self.r['budget_pct'] = 9
-        for x, n in ((3, 3), (3.01, 2), (18, 2)):
+        for x, n in ((3, 3), (3.01, 2.4), (18, 2.4)):
             self.rows[1]['max_risk_pct'] = x
             r = score(self.m)
             self.assertEqual(r['scores']['G2'], n)
             self.assertEqual(r['resilience']['volatility_over_limit'], [] if x == 3 else [2])
         self.r['budget_pct'] = 1.6
-        self.assertEqual(score(self.m)['scores']['G2'], 1)
+        self.assertEqual(score(self.m)['scores']['G2'], 0.6)
 
     def test_profitable_unbounded(self):
         self.r.update(budget_pct=None, limit_verified=False)
-        for row in self.rows[:3]:
+        for row in self.rows[:5]:
             row.update(net=100000, max_risk_pct=8)
         result = score(self.m)
         self.assertEqual(result['scores']['G2'], 0)
@@ -63,27 +63,27 @@ class VolatilityTests(unittest.TestCase):
         self.rows.append(dict(self.rows[0], multiple=1.75, drawdown_capital_pct=22))
         self.rows.reverse()
         r = score(self.m)
-        self.assertEqual(r['scores']['G3'], 2)
+        self.assertEqual(r['scores']['G3'], 2.4)
         self.assertEqual(r['resilience']['first_capital_hit_multiple']['20'], 1.75)
 
     def test_partial_and_legacy(self):
         del self.rows[1]['drawdown_capital_pct']
-        self.assertEqual(score(self.m)['scores']['G3'], 1)
+        self.assertEqual(score(self.m)['scores']['G3'], 0.6)
         del self.r['drawdown_capital_pct']
         for row in self.rows:
             row.pop('drawdown_capital_pct', None)
         result = score(self.m)
         self.assertEqual(result['scores']['G3'], 0)
-        self.assertEqual(result['resilience']['missing_capital_multiples'], [1, 1.5, 2, 3])
+        self.assertEqual(result['resilience']['missing_capital_multiples'], [1, 1.5, 2, 3, 5, 10])
         self.assertIn('B+', result['caps'].values())
         self.assertIn('缺少本金回撤資料', render(result))
-        self.assertEqual(len(score(dict(self.m, risk_control=None))['resilience']['missing']), 15)
+        self.assertEqual(len(score(dict(self.m, risk_control=None))['resilience']['missing']), 19)
 
     def test_zero_and_thin(self):
-        self.rows[0].update(trades=0, net=0, max_risk_pct=0, drawdown_pct=0, drawdown_capital_pct=0)
+        self.rows[0].update(entry_leverage=0, holding_leverage=0, trades=0, net=0, max_risk_pct=0, drawdown_pct=0, drawdown_capital_pct=0)
         r = score(self.m)
-        self.assertEqual((r['scores']['G2'], r['scores']['G3']), (2, 0))
-        self.rows[0].update(trades=29, net=20, max_risk_pct=1)
+        self.assertEqual((r['scores']['G2'], r['scores']['G3']), (2.4, 0))
+        self.rows[0].update(entry_leverage=1, holding_leverage=1, trades=29, net=20, max_risk_pct=1)
         self.assertEqual(score(self.m)['scores']['G3'], 0)
         self.rows[0].update(trades=30)
         self.assertEqual(score(self.m)['scores']['G3'], 3)
@@ -122,8 +122,8 @@ class VolatilityTests(unittest.TestCase):
         rows = scenario_rows(SKILL / 'templates/scenarios-example.csv')
         demo = json.loads((SKILL / 'templates/metrics-example.json').read_text(encoding='utf8'))
         self.assertEqual(rows, demo['risk_control']['scenarios'])
-        self.assertEqual(score(demo)['total'], 63)
-        self.assertEqual(score(demo)['layers']['G'], 13)
+        self.assertEqual(score(demo)['total'], 63.8)
+        self.assertEqual(score(demo)['layers']['G'], 13.8)
 
 
 if __name__ == '__main__':

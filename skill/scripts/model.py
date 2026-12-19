@@ -1,9 +1,9 @@
-"""Trading Strategy Scorecard v3.1.0. Pure scoring functions."""
+"""Trading Strategy Scorecard v3.2.0. Pure scoring functions."""
 import math
 from resilience import COVERAGE_ITEMS, LABELS, assess, shortfalls, validate_risk
 from anchors import ANCHORS, _interp
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 LAYER_MAX = dict(A=12, B=20, C=10, D=13, E=20, F=10, G=15)
 PROFILES = {
     "generic": "capital,gap,delay,liquidity,data_gap,native,paper",
@@ -168,8 +168,17 @@ def _score(m, unreconciled_pnl):
             veto.append(k)
     if veto:
         return dict(status="veto", veto=veto)
-    ex = m.get("execution", {})
+    ex = dict(m.get("execution", {}))
     keys = PROFILES[m["profile"]].split(",")
+    risk_ratios, report, caps, warnings = assess(m)
+    # The margin screen can only restrict F1. Keep the original declaration in metrics.
+    margin = report["margin_stress"]
+    if margin:
+        original = ex.get(keys[0])
+        margin["declared_capital_check"] = original
+        if margin["passed"] is False or (original is True and margin["passed"] is None):
+            ex[keys[0]] = margin["passed"]
+        margin["effective_capital_check"] = ex.get(keys[0])
     labels = dict(zip(POINTS, FIELDS+keys))
     ratios = {}
     missing = []
@@ -198,7 +207,6 @@ def _score(m, unreconciled_pnl):
         ratios["E6"] *= .5 + sum(weight * max(0,1-m[k]/limit) for k,weight,limit in [
             ("mc_dd99_pct",.2,100),("mc_loss_rate",.1,.2),("mc_ruin_rate",.1,.05),
             ("mc_margin_rate",.1,.1)] if m.get(k) is not None)
-    risk_ratios, report, caps, warnings = assess(m)
     labels.update(zip(risk_ratios, LABELS))
     ratios.update(risk_ratios)
     missing.extend(report["missing"])

@@ -116,6 +116,20 @@ def render(r):
             if k.startswith(layer):
                 lines.append(f"  {k} {r['labels'][k]}  {v:.1f}/{POINTS[k]}")
     g = r["resilience"]
+    for label, key in (("波動必測", "required_multiples"), ("G2 通過", "g2_pass"),
+                       ("G3 通過", "g3_pass")):
+        lines.append(label + "  " + (", ".join(f"{x:g}x" for x in g[key]) or "無"))
+    margin = g["margin_stress"]
+    if margin:
+        lines.append("保證金壓測  原始／維持需求占當時權益")
+        for item in margin["observations"]:
+            lines.append(f"  {item['multiple']:g}x  {item['initial_pct']:.2f}% / "
+                         f"{item['maintenance_pct']:.2f}%")
+        if margin["over_capacity"]:
+            lines.append("假設保證金超過權益  " +
+                         ", ".join(f"{x:g}x" for x in margin["over_capacity"]))
+        if margin["missing"]:
+            lines.append("缺少保證金資料  " + ", ".join(margin["missing"]))
     lines.append("波動壓測有效倍數  " + (", ".join(f"{x:g}x" for x in g["active_multiples"]) or "缺少有交易的情境"))
     lines.append(f"波動情境逐筆風險門檻  {g['volatility_risk_limit_pct']:g}%")
     if g["volatility_over_limit"]:

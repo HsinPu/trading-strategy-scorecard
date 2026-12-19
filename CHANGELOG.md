@@ -1,5 +1,37 @@
 # Changelog · 版本紀錄
 
+## v3.2.0
+
+[English guide](README.md) · [繁體中文說明](README.zh-TW.md) · [壓測手冊](skill/references/resilience.md) · [Stress guide](skill/references/resilience.en.md) · [Changes since 3.1.0](https://github.com/HsinPu/trading-strategy-scorecard/compare/v3.1.0...v3.2.0)
+
+### 升級要點
+
+七層總分仍為 100 分，F 占 10 分，G 占 15 分。請用同一版本與同一批情境比較各策略。
+
+- 波動必測 1.5、2、3、5、10 倍。G2 每個測點 0.6 分。G3 從基準累計檢查兩種回撤，每關 0.6 分，門檻依序為 10%、20%、30%、30%、30%。中途加測的觸及紀錄仍有效。G 層可信度改為 19 項證據分配 10 分。
+- `txf`、`intraday`、`crypto_perp` 必須補上 `risk_control.margin_stress`。情境 CSV 新增 `entry_leverage`、`holding_leverage`，須成對填寫。原始或維持保證金試算超過權益時 F1 失敗，評級最高 C。實測資金不足仍直接否決。舊七欄及八欄檔案可讀，缺證不補分。
+- 任一波動測點的兩種回撤超過 25%、40%、60%，評級分別最高 B、C、D。最大單筆初始風險超過 10%、20%，分別最高 C、D。目前波動高於有交易的最高測點時，最高 B 且須補測。
+- 中英文 README 改按實際操作順序編排，列出架構、資料格式、分項配分、評級與實盤判定，保留原有 16 筆文獻和存檔，另列臺灣期貨交易所的兩份規格。
+
+### Upgrade notes
+
+The seven layers still total 100 points. Execution retains 10 points and stress testing retains 15. Compare strategies on one scoring version with matched scenarios.
+
+- Run 1.5×, 2×, 3×, 5× and 10×. Each G2 test and G3 checkpoint earns up to 0.6. The cumulative G3 thresholds for both drawdown measures are 10%, 20%, 30%, 30% and 30%. Intermediate crossings still count. G coverage now allocates ten points across 19 observations.
+- For `txf`, `intraday` and `crypto_perp`, supply `risk_control.margin_stress` and the paired scenario columns `entry_leverage` and `holding_leverage`. Projected initial or maintenance margin above equity fails F1 and caps the grade at C. A confirmed funding shortfall still vetoes scoring. Older seven- and eight-column files parse, with missing evidence identified.
+- At any volatility level, drawdown above 25%, 40% or 60% caps the grade at B, C or D, respectively. Peak initial risk above 10% or 20% caps the grade at C or D. Current volatility beyond the highest active test limits the grade to B and requires revalidation.
+- Both READMEs now follow the review workflow, from architecture and input formats through scoring and the final decision. They include 16 original references with repository copies and two Taiwan Futures Exchange sources.
+
+### 合成範例 / Synthetic examples
+
+| Input / 輸入 | F | G | Total / 總分 | Grade / 評級 | Coverage / 可信度 |
+| --- | ---: | ---: | ---: | --- | ---: |
+| [Standard / 標準](skill/templates/scenarios-example.csv) | 6 | 13.8 | 63.8 | C+ | 76.0 |
+| [Risk / 單筆風險及回撤](examples/volatility-stress.csv) | 6 | 7.4 | 57.4 | C | 76.0 |
+| [Margin / 保證金](examples/margin-stress.csv) | 4 | 13.8 | 61.8 | C | 76.0 |
+
+三個範例都未通過成交延遲檢查，結論為 `not_ready`。All three fail the delay check and return `not_ready`. Run the commands in either README from the repository root.
+
 ## v3.1.0
 
 [繁體中文說明](README.zh-TW.md) · [English README](README.md) · [G 層操作手冊](skill/references/resilience.md) · [Layer G guide](skill/references/resilience.en.md) · [v3.0.0 → v3.1.0](https://github.com/HsinPu/trading-strategy-scorecard/compare/v3.0.0...v3.1.0)

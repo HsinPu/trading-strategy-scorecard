@@ -1,180 +1,236 @@
 # Trading Strategy Scorecard
 
-English · [繁體中文](README.zh-TW.md)
+**v3.2.0** · English | [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Agent instructions](skill/SKILL.md)
 
-**v3.1.0** evaluates backtests locally with Python 3.10+ and the standard library. It reports strategy quality, evidence coverage, grade limits and execution readiness. No API key, broker connection or order submission.
+Evaluate a trading backtest locally with **Python 3.10+** and the standard library. Supply metrics or export evidence from your backtester. The scorecard calculates a 100-point quality score, limits the grade when risks warrant it, and identifies missing evidence and failed execution checks. It reads files locally and never places orders.
 
-## Quick start
+**New in 3.2** · Volatility tests now count through **10×**. A separate margin check compares projected requirements with equity at entry and while positions are open. A strategy can earn a high numeric score and still receive grade D. Read `summary.quality_grade` and `summary.live_decision` alongside the total.
+
+## 1. Run a first review
 
 ```sh
-git clone --branch v3.1.0 --depth 1 https://github.com/HsinPu/trading-strategy-scorecard.git
+git clone --branch v3.2.0 --depth 1 https://github.com/HsinPu/trading-strategy-scorecard.git
 cd trading-strategy-scorecard
-python -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
 
-The synthetic example scores **63.0/100 (C+)** for quality and **76.0/100** for evidence coverage. The delay check failed. Coverage includes completed checks even when they fail. It does not estimate the probability of profit.
+The [synthetic example](skill/templates/metrics-example.json) scores **63.8/100 · C+**. Evidence coverage is **76.0/100**, execution is **6/10** with **4 of 7** checks passed, and stress resilience is **13.8/15**. The delay check failed. Native-platform reconciliation and paper trading are unverified. The decision is `not_ready`.
 
-Copy the [blank template](skill/templates/metrics-template.json) to `settings.json`. Confirm fees and slippage, fill rules, parameter freezing, look-ahead checks and out-of-sample evidence. Leave unknowns as `null`. See the [rules, formulas and sources](skill/references/scorecard.md) and [skill instructions](skill/SKILL.md).
+### See what changes the score
 
-## What changes in v3.1.0
+Run these from the repository root. Both examples keep net profit positive at every test point. Each CSV replaces the full set of scenarios in the example.
 
-A profitable stress test can still expose more capital than the strategy allows. v3.1.0 checks **initial risk at each volatility level** and **how much of the starting capital a drawdown consumes**. The seven weights and the 100-point scale stay the same. [Version history](CHANGELOG.md) · [Layer G guide](skill/references/resilience.en.md)
+```sh
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/volatility-stress.csv --json
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/margin-stress.csv --json
+```
 
-| Layer G | Points | What earns credit |
+| Synthetic input | F / 10 | G / 15 | Score and grade | What changed |
+| --- | ---: | ---: | --- | --- |
+| [Standard](skill/templates/scenarios-example.csv) | 6 | 13.8 | 63.8/100 · C+ | Baseline drawdowns already exceed 10% and 20%. The three 30% checks pass. |
+| [Risk breach at 2×](examples/volatility-stress.csv) | 6 | 7.4 | 57.4/100 · C | Initial risk reaches 2.1% against a 2% budget. Capital drawdown reaches 30%. |
+| [Margin pressure at 10×](examples/margin-stress.csv) | 4 | 13.8 | 61.8/100 · C | Entry leverage reaches 22×. At the illustrative 5% rate, initial margin consumes 110% of equity. |
+
+The risk breach costs 4 points in G1, 0.6 in G2 and 1.8 in G3. The margin case loses 2 points in F1. All three provide the same evidence, so coverage stays at 76.0/100. All three fail the delay check.
+
+## 2. Install the skill or use the CLI
+
+For an agent, copy **all of [skill/](skill/)** into a folder named `trading-strategy-scorecard` in the agent’s skills directory. For project-local Codex, use `.agents/skills/trading-strategy-scorecard/`. Keep the license and the internal directory structure. When upgrading, replace the packaged files together. Store your inputs and reports outside that folder.
+
+For standalone use, run the CLI directly from the clone. The examples here use repository-root paths. Inside `skill/`, drop the `skill/` prefix. The CLI prints Chinese text by default. Add `--json` for machine-readable results with English field names. No API key, broker account or third-party package is required.
+
+### How a report is built
+
+| Component | Responsibility |
+| --- | --- |
+| [Agent instructions](skill/SKILL.md) and [templates](skill/templates/) | Collect confirmed assumptions and choose the input format. Repository adapters follow [AGENTS.md](AGENTS.md). |
+| [scorecard.py](skill/scripts/scorecard.py) | Validate the request, merge evidence, reconcile P&L and render text or JSON. |
+| [analytics.py](skill/scripts/analytics.py) | Calculate metrics from equity, trades, candidate returns, walk-forward windows and stress results. |
+| [model.py](skill/scripts/model.py) and [anchors.py](skill/scripts/anchors.py) | Apply vetoes and scoring curves, combine the layers and determine grade, coverage and readiness. |
+| [resilience.py](skill/scripts/resilience.py) and [margin.py](skill/scripts/margin.py) | Check risk limits, first drawdown crossings, volatility coverage and the ability to fund positions. |
+
+The [scoring contract](skill/references/scorecard.md) details the formulas. The [stress guide](skill/references/resilience.en.md) explains how to prepare engine reruns. The backtester owns signals, orders, costs, margin calls and replacement fills.
+
+## 3. Prepare your own evidence
+
+Copy the [blank settings](skill/templates/metrics-template.json) to `settings.json`. Confirm the rules, fill timing, fees, slippage and data available at each decision. Freeze the evaluation window, capital, model, risk budget, sampling frequency and stress definitions before inspecting outcomes. Use `null` for unknowns, `false` for failed checks and `true` only with evidence.
+
+- **Audit** · Confirm `costs_included`, `lookahead_checked`, `has_oos`, `rules_clear`, `params_frozen` and `known_bias`. Record `fill_rule` as `next_open`, `next_bar_open`, `next_close` or `mixed_next_bar`. For mixed fills, supply `fill_details`.
+- **Validation** · Use `historical` for a walk-forward history already used to select the strategy, `untouched` for reserved data never used in selection, or `forward` for new observations after freezing the rules.
+- **Units** · Enter 2 for 2% in percentage fields and 0.02 for a probability of 2%. Use consistent cash units. DSR requires `trials_k` and a matching `trial_sharpes_daily` series. Record all trials, including repeated paths.
+
+### File formats and commands
+
+Run the first command after creating the listed files. It uses a zero-return annual benchmark. The second compares two metrics files. Only scored cases sharing a profile receive a difference from the first case. Align dates, capital, costs and scorecard version yourself.
+
+```sh
+python -B -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --candidates candidates.csv --folds folds.csv --stress stress.csv --scenarios scenarios.csv --json
+python -B -X utf8 skill/scripts/scorecard.py baseline.json candidate.json --json
+```
+
+| File | Columns | Meaning |
+| --- | --- | --- |
+| `equity.csv` | `date,equity` | Start with capital on the preceding day. Supply positive marked equity for each calendar day. |
+| `trades.csv` | `date,pnl,risk`, optional `regime` | Exit date, net cash P&L and positive initial cash risk in exit order. |
+| `candidates.csv` | `date` and one column per trial | Decimal daily returns aligned with equity returns, including the target and at least two distinct paths. |
+| `folds.csv` | `train_end,start,end,is_cagr,oos_cagr` | Non-overlapping test windows after training, with annualized decimal returns. |
+| `stress.csv` | `kind,variant,net,pf` | Parameter perturbations and cost reruns at `1.5x` and `2x` with net cash profit and profit factor. |
+| `scenarios.csv` | [Ten-column template](skill/templates/scenarios-template.csv) | One engine rerun per distinct pair of `kind` and `multiple`. |
+
+Use UTF-8 and `YYYY-MM-DD`. CSV calculations replace matching JSON values. CSV mode accepts one settings file. Only `--scenarios` can run independently of `--equity` and `--benchmark-pp`. With trades, `--maintenance` accepts a fixed cash threshold strictly between zero and opening capital. It feeds the bootstrap diagnostics separately from the F1 margin screen.
+
+The full export supports rolling 3/6/12/24-month returns, profit concentration, deflated Sharpe ratio (DSR), probability of backtest overfitting (PBO), walk-forward efficiency (WFE) and 1/5/10-trade block resampling. The defaults are `--runs 10000 --seed 161`. Inspect `diagnostics.unreconciled_pnl` when you supply equity and trades. Keep the entire report. Reusing `metrics` alone discards reconciliation evidence.
+
+## 4. How the 100 points work
+
+A scored report sums the seven layers once. F already includes execution. Evidence coverage is separate. Numeric metrics use the [scoring curves](skill/scripts/anchors.py) and the weights below.
+
+| Layer | Max | Components in scoring order |
 | --- | ---: | --- |
-| G1 Initial risk | 4 | Check the declared limit, its enforcement, P95 and peak risk. A breach of the declared budget zeros G1. |
-| G2 Volatility | 3 | One point each at 1.5×, 2× and 3×. Require positive net after costs, at least 20% of the baseline trade count and maximum initial risk within the limit. |
-| G3 Drawdown thresholds | 3 | One point each for keeping both drawdowns below 10% through 1.5×, 20% through 2× and 30% through 3×. |
-| G4 Gaps and execution | 3 | Test each kind independently at 2× or higher. Each kind earns 1.5 if all its runs meet the profit, activity and peak drawdown rules. |
-| G5 Risk drift | 2 | Compare median initial risk in the last and first thirds. Earn 2 for a ratio ≤1.5, 1 for a ratio above 1.5 through 2 and 0 above 2. |
+| A · Profitability | 12 | Annual excess return 5, net expectancy in risk units 4, profit factor 3 |
+| B · Drawdown and losses | 20 | Maximum drawdown 8, underwater duration 4, worst month 4, longest losing streak 4 |
+| C · Risk-adjusted returns | 10 | Sharpe 4, Sortino 3, Calmar 3 |
+| D · Statistical quality | 13 | Trade count 2, DSR 3, SQN 2, removal of the three largest winners 3, PBO 3 |
+| E · Robustness | 20 | Positive walk-forward windows 4, WFE 3, parameters 4, costs 3, regimes 3, resampling 3 |
+| F · Execution | 10 | Seven profile-specific checks weighted 2, 2, 2, 1, 1, 1, 1 |
+| G · Capital risk and stress | 15 | Initial risk 4, volatility 3, reverse stress 3, gaps and execution 3, risk drift 2 |
 
-### When does a profitable run lose points?
+### Select a profile for F
 
-**G2** uses the lower of the predeclared per-trade budget and 3% of opening capital. Equality passes. Without a budget, 3% still applies to G2 and the budget remains missing in G1. For example, with 150 baseline trades and a 2% budget, a profitable 2× run needs at least 30 trades and a peak initial risk of 2% or less. Other multiples help locate breaches but earn no extra G2 points.
+Set `profile` and use its keys inside `execution`. Every profile ends with F6 `native` for native-platform reconciliation and F7 `paper` for paper trading. The first three checks are worth two points each. A failed check blocks live readiness.
 
-**G3** uses opening capital `C`, marked equity `E` and running high `H` including `C`. Compute each percentage at every mark, then take each maximum independently.
+| Profile | F1 | F2 | F3 | F4 | F5 |
+| --- | --- | --- | --- | --- | --- |
+| `generic` | `capital` | `gap` | `delay` | `liquidity` | `data_gap` |
+| `stocks` | `cash_limit` | `corporate_actions` | `delay` | `liquidity` | `survivorship` |
+| `txf` | `margin` | `overnight_gap` | `delay` | `rollover` | `data_gap` |
+| `crypto_spot` | `cash_limit` | `flash_crash` | `delay` | `liquidity` | `exchange_outage` |
+| `crypto_perp` | `liquidation` | `funding` | `delay` | `liquidity` | `exchange_outage` |
+| `intraday` | `margin` | `session_close` | `delay` | `liquidity` | `data_gap` |
+| `portfolio` | `shared_capital` | `joint_drawdown` | `delay` | `correlation` | `data_gap` |
 
-| Measurement | Formula | Equity path 100 → 80 → 200 → 170 |
+### Test margin capacity at the time of exposure
+
+The margin screen applies to `txf`, `intraday` and `crypto_perp`. Other profiles opt in by supplying non-null values in `risk_control.margin_stress`. This example belongs inside `risk_control`. Replace the illustrative rates and ratios with documented assumptions and observations.
+
+```json
+{
+  "margin_stress": {
+    "initial_rate_pct": 5,
+    "maintenance_rate_pct": 4,
+    "entry_leverage": 1.2,
+    "holding_leverage": 1.25
+  }
+}
+```
+
+1. For each entry divide gross opening notional by equity immediately before entry. For each holding mark divide gross position value by simultaneous marked equity. Aggregate concurrent exposures. Take the maximum of each series separately for the baseline and for each rerun.
+2. Multiply `entry_leverage` by `initial_rate_pct` and `holding_leverage` by `maintenance_rate_pct`. Each result is a percentage of equity. Rates must satisfy 0 < maintenance ≤ initial ≤ 100.
+3. If either percentage exceeds 100% at baseline or any volatility point, F1 fails, the grade is capped at C and the decision is `not_ready`. Exactly 100% passes this boundary. Incomplete evidence withholds F1. A screen pass still requires a confirmed execution check. Compare `declared_capital_check` and `effective_capital_check` in `summary.resilience.margin_stress`.
+
+A projected breach tests whether the observed order path could be financed under the assumed rates. A confirmed engine shortfall must be reported as `capital_shortfall=true` and vetoes the score. Simulate order rejection, liquidation and replacement fills separately in the trading engine.
+
+## 5. Build the five volatility tests
+
+Use the [scenario template](skill/templates/scenarios-template.csv). Here is the 10× row from the standard example.
+
+```csv
+kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage
+volatility,10,28,900,35,2,false,29,12,13.2
+```
+
+Multiply price changes under a documented convention, keep OHLC prices valid, round to the tick and rebuild linked timeframes. A parallel price shift preserves point differences while changing notional exposure. Multiplying all prices by ten scales point moves as well. Keep distinct experiments separate. Recompute the frozen strategy at each level. Multiplying recorded profits cannot reproduce new trades.
+
+| Volatility | 1.5× | 2× | 3× | 5× | 10× |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| G2 points available at that level | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
+| G3 requires both drawdowns to stay below | 10% | 20% | 30% | 30% | 30% |
+| G3 points available through that level | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
+
+- **G1** · A declared budget, baseline P95 and maximum risk are required. A breach of budget zeros G1. Otherwise award one each for verified enforcement, P95 ≤2%, peak risk ≤3% and budget ≤3%.
+- **G2** · At each required point, net profit after costs must be positive, trade count at least 20% of baseline and maximum initial risk no higher than the smaller of 3% of opening capital and the declared budget. Without a budget, the 3% ceiling applies and the budget stays missing.
+- **G3** · Start at 1×. Include every earlier active observation, even an extra run at 4×. Reaching the threshold on either measure loses that checkpoint. Every required run through the endpoint needs at least 20% of baseline trades. Missing capital marks along the active path block the affected points.
+- **G4** · Run `gap` and `execution` separately at 2× or above. Each kind earns 1.5 if all its observations have positive net, at least 20% of baseline trades and peak drawdown ≤25%.
+- **G5** · Compare median initial risk in the last and first thirds of trades. A ratio ≤1.5 earns 2, above 1.5 through 2 earns 1, and a higher or missing ratio earns 0.
+
+### Why report two drawdowns?
+
+At each mark let `C` be opening capital, `E` equity and `H` the running high including `C`. Take the two maxima independently. Daily observations can miss intraday declines. Match the marking frequency across all runs.
+
+| Equity sequence 100 → 80 → 200 → 170 | Formula | Maximum |
 | --- | --- | --- |
 | Peak drawdown | `max(100 × (H − E) / H)` | 20% on the first decline |
-| Capital drawdown | `max(100 × (H − E) / C)` | 30% on the second decline |
+| Drawdown relative to opening capital | `max(100 × (H − E) / C)` | 30% on the second decline |
 
-A threshold counts as reached at equality. Include 1× and every earlier active observation, even an extra run at 1.75×. A later recovery cannot undo a breach. Each point requires every core run through its endpoint to have at least 20% of baseline trades and both drawdowns to be known along the observed path. Inspect inactive and thin runs separately.
+In `summary.resilience`, compare `first_hit_multiple` with `first_capital_hit_multiple`. A 1 means the baseline reached the threshold. A `null` means no crossing was observed. Check `missing`, `inactive`, `low_participation` and `missing_capital_multiples`. A later recovery never erases an earlier crossing.
 
-### Try the same profitable run under higher risk
+Supply `risk_control.current_multiple` only when measured against the same reference. If current volatility exceeds the highest run with trades, `outside_range` and `revalidation_required` become true. Extend the tests beyond 10× if needed. The CLI has no live feed. Without a current reading, `outside_range` is unknown.
 
-Both commands use synthetic data. The [second CSV](examples/volatility-stress.csv) changes just two values in the 2× volatility row. Peak initial risk rises from 1.7% to 2.1% against a 2% budget. Capital drawdown rises from 25% to 30%. Peak drawdown stays at 24%, net profit at 5,400 and trade count at 61.
-
-```sh
-python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios skill/templates/scenarios-example.csv --json
-python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/volatility-stress.csv --json
-```
-
-| v3.1.0 example | G1 | G2 | G3 | G4 | G5 | G total | Quality | Coverage |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
-| Standard | 4 | 3 | 1 | 3 | 2 | 13/15 | 63.0/100 · C+ | 76.0/100 |
-| Higher risk at 2× | 0 | 2 | 0 | 3 | 2 | 7/15 | 57.0/100 · C | 76.0/100 |
-
-The budget breach costs four G1 points and one G2 point. Both runs start above 10% and 20% drawdown. Only the second reaches 30% of opening capital, losing the remaining G3 point. The same checks were supplied in both cases, so coverage stays constant. The six-point difference compares two inputs under v3.1.0. Changing only the scoring version on the higher-risk example costs **two points**, from 59.0 under v3.0.0 to 57.0.
-
-### Read the JSON and decide what to retest
-
-Inspect `summary.resilience`. For the higher-risk example, `volatility_risk_limit_pct` is 2 and `volatility_over_limit` is `[2]`. At the `"30"` threshold, `first_hit_multiple` is `null` while `first_capital_hit_multiple` is 2. A 1 means the baseline already crossed. A `null` means no crossing was observed. Check `missing`, `missing_capital_multiples`, `inactive` and `low_participation` before interpreting it.
-
-Supply `risk_control.current_multiple` using the same volatility measure and reference window as the tests. If it reaches 4× while the highest active run is 3×, `outside_range` and `revalidation_required` become true and the grade is capped at B+. Extend the grid in the original engine with frozen rules and inspect the new results. The skill reads supplied observations only. It cannot establish a safe range beyond them.
-
-## Upgrade from v3.0.0 or v2
-
-1. Keep the original report with its version. Match the evaluation period, opening capital, costs, order rules and equity sampling frequency across reruns. Start with the [blank metrics](skill/templates/metrics-template.json) and [scenario CSV](skill/templates/scenarios-template.csv).
-2. Set baseline `max_drawdown_pct` and `risk_control.drawdown_capital_pct`. With `--equity` both come from daily equity. Daily marks may miss intraday losses. Recompute both at the same frequency for each scenario. Enter 2 for 2%.
-3. Rerun signals, orders, stops, costs and equity using stressed inputs. Add `drawdown_capital_pct` to each row. Leave untested runs out. Scaling historical P&L cannot reproduce the new trades. `--scenarios` replaces the entire embedded list. `--stress` still handles cost and parameter tests.
-4. Older JSON and seven-column CSV files load. Missing capital drawdowns withhold affected G3 points. If the eighth column is present, each row needs a number. Capital drawdown must be at least peak drawdown, and both must be zero together. Use the original equity path to recover missing values.
-5. Compare candidates under one version. G contributes 10 of 100 coverage points across 15 checks, including the baseline and three core capital drawdowns. With no G evidence, G scores zero, the total cannot exceed 85 and the grade is capped at B+.
-
-## Final assessment
-
-Each scored strategy ends with its **overall score out of 100**, strategy quality grade (final and raw), evidence coverage out of 100, execution points out of 10, checks passed out of seven, blockers and a live trading assessment. The overall score sums layers A–G. Execution already counts in F. Coverage stays separate. G adds 15 points for risk limits and stress evidence, including the first observed drawdown crossings.
-
-| `summary.live_decision` | When it applies | Next step |
-| --- | --- | --- |
-| `not_ready` | Audit veto or any failed execution check, even with a high score | Resolve the failures and retest before considering live use |
-| `insufficient_evidence` | Invalid or incomplete input, or a scored run with missing evidence, warnings, a grade cap or no forward validation | Defer live use and address the outstanding issues |
-| `manual_review` | Forward validation with all checks complete and no unresolved issues | Review quality, risk and operating constraints manually. The tool never authorizes trading |
-
-For the example above, the final assessment is **63.0/100 · C+ · coverage 76.0/100 · execution 6/10 (4/7 passed) · not ready**. The delay check failed. Native platform reconciliation and paper trading evidence are missing.
-
-Text reports close with this assessment for each strategy. JSON includes `summary` and retains the original fields. Check `failed`, `missing`, `caps` and `notes` for details. Invalid, incomplete and vetoed inputs receive no numeric score. Exit code 0 only means scoring succeeded.
-
-## Run a full review and compare versions
-
-```sh
-python -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --candidates candidates.csv --folds folds.csv --stress stress.csv --scenarios scenarios.csv --json
-python -X utf8 skill/scripts/scorecard.py baseline.json candidate.json
-```
-
-The first command uses a zero-return benchmark. Except for standalone scenario imports, CSV mode requires `--equity` and `--benchmark-pp`. Other CSVs are optional. Calculated values replace their matching JSON fields. Dates use `YYYY-MM-DD`. The [tests](tests/test_scorecard.py) generate examples of the five baseline inputs. [Scenario tests](tests/test_resilience.py) cover the sixth.
-
-| File | Required columns | Units and order |
-| --- | --- | --- |
-| `equity.csv` | `date,equity` | Opening capital on the preceding day, then daily equity for every calendar day |
-| `trades.csv` | `date,pnl,risk` | Exit date, net cash P&L and initial cash risk. Optional market label `regime` |
-| `candidates.csv` | `date` + one column per trial | Decimal daily returns including the target, aligned with equity returns |
-| `folds.csv` | `train_end,start,end,is_cagr,oos_cagr` | Chronological non-overlapping test windows and decimal annualized returns |
-| `stress.csv` | `kind,variant,net,pf` | Parameter and cost reruns from the original engine, net cash P&L and profit factor |
-| `scenarios.csv` | `kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct` | Independent volatility, gap and execution reruns |
-
-With the relevant inputs, JSON output includes rolling 3/6/12/24-month results, profit concentration, bootstrap results for 1/5/10-trade blocks, DSR, PBO across four CSCV partitions and WFE. With `--trades`, use `--maintenance` for a fixed maintenance amount above zero and below opening capital. Daily marks miss intraday drawdowns. Closed trades alone cannot reproduce new fills.
-
-The second command compares one metrics JSON per strategy. Match the period, capital, costs and profile. For a saved JSON report, extract the `metrics` object first.
-
-## Scoring and grade limits
-
-Choose a `profile` for the execution checklist. Options are general (`generic`), stocks (`stocks`), Taiwan index futures (`txf`), spot crypto (`crypto_spot`), perpetual contracts (`crypto_perp`), intraday (`intraday`) and portfolio (`portfolio`).
-
-| Quality layer | Points |
-| --- | ---: |
-| A · Profitability | 12 |
-| B · Drawdown and losses | 20 |
-| C · Risk-adjusted efficiency | 10 |
-| D · Statistical quality | 13 |
-| E · Robustness | 20 |
-| F · Execution evidence | 10 |
-| G · Capital risk and stress tests | 15 |
+## 6. Interpret a result
 
 | Raw grade | A+ | A | B+ | B | C+ | C | D |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Minimum points | 93 | 85 | 78 | 70 | 62 | 55 | 0 |
+| Minimum score | 93 | 85 | 78 | 70 | 62 | 55 | 0 |
 
-The strictest applicable grade limit applies without changing the numeric score. These research defaults have no cross-market calibration. The two volatility limits below use the worse of the two drawdowns at any tested volatility multiple above 1× through 2×, including extra observations.
+The lowest applicable ceiling determines `quality_grade`. The numeric total and `raw_grade` remain visible. Peak risk includes baseline and every scenario. Volatility limits use the larger of the two drawdowns at any tested volatility level above 1×.
 
-| Maximum grade | Any one condition triggers the limit |
+| Ceiling | Any one condition applies |
 | --- | --- |
-| B+ | Historical validation only, missing DSR or PBO, missing required G evidence, G below 12/15, unverified risk limit, peak initial risk >3% or current volatility above the highest active test (baseline 1×) |
-| B | Parameters unfrozen, fewer than 100 trades, PBO ≥50%, peak initial risk above the declared budget or >5%, or volatility drawdown >25% in the specified range |
-| C | Failed capital check, simulated ruin rate ≥5% or volatility drawdown >40% in the specified range |
+| B+ | Historical validation, DSR or PBO missing, required G or margin evidence missing, unverified limit, G below 12/15 or peak risk >3% |
+| B | Parameters unfrozen, fewer than 100 trades, PBO ≥50%, peak risk above budget or >5%, volatility drawdown >25%, or current volatility above the active range |
+| C | Failed capital check, projected margin above equity, simulated ruin ≥5%, peak risk >10% or volatility drawdown >40% |
+| D | Peak risk >20% or volatility drawdown >60% |
 
-**Scenario veto.** A funding shortfall or peak drawdown ≥100% in any scenario stops scoring. Capital drawdown reaching 100% by itself does not prove insolvency because the equity peak may have risen above opening capital.
+**Coverage** measures evidence supplied. Statistics and robustness account for 30 points, 19 G evidence items for 10, execution for 20, freezing for 10, sample size for 10 and validation type for up to 20. Failed checks also count toward coverage. A coverage of 76 does not imply a 76% chance of profit.
 
-## Sources
+### When the CLI withholds a score
 
-Metric definitions, thresholds and method notes draw on public sources. Archived copies (retrieved 2026-12-18) live in [`docs/`](docs/README.md):
+A confirmed scenario shortfall or a peak drawdown of at least 100% in any scenario vetoes scoring, even with other mandatory fields missing. A decline equal to opening capital alone can leave positive equity after gains.
 
-- Stratifyre — [Performance Metrics](https://stratifyre.com/docs/backtesting/performance-metrics/) · [archive](docs/references/stratifyre-performance-metrics.md)
-- CME Group — [Moving Beyond the Illusion of Backtests](https://www.cmegroup.com/articles/2026/moving-beyond-the-illusion-of-backtests.html) · [archive](docs/references/cme-moving-beyond-backtests.md)
-- TraderEdge — [Profit Factor, Win Rate & Expectancy](https://traderedge.app/blog/profit-factor-win-rate-expectancy) · [archive](docs/references/traderedge-profit-factor.md)
-- TraderEdge — [What Is EdgeScore?](https://traderedge.app/blog/what-is-edgescore) · [archive](docs/references/traderedge-edgescore.md)
-- StrategyQuant — [Ranking (Fitness)](https://strategyquant.com/doc-new/ranking/) · [archive](docs/references/strategyquant-ranking.md)
-- QuantMonitor — [System Quality Number (SQN)](https://quantmonitor.net/system-quality-number-sqn/) · [archive](docs/references/quantmonitor-sqn.md)
-- Quant Memo — [Walk-Forward Efficiency Ratio](https://quantmemo.com/concepts/walk-forward-efficiency-ratio) · [archive](docs/references/quantmemo-walk-forward-efficiency.md)
-- Portfolio Lab — [Deflated Sharpe ratio](https://portfolio-lab.net/knowledge/deflated-sharpe-ratio) · [archive](docs/references/portfoliolab-deflated-sharpe.md)
-- Bailey, Borwein, López de Prado & Zhu — [The Probability of Backtest Overfitting](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf) · [archive](docs/references/bailey-backtest-overfitting.pdf)
-- Bailey & López de Prado — [The Deflated Sharpe Ratio](https://davidhbailey.com/dhbpapers/deflated-sharpe.pdf) · [archive](docs/references/bailey-deflated-sharpe.pdf)
-- Harvey & Liu — [Evaluating Trading Strategies](https://www.stat.berkeley.edu/~aldous/157/Papers/harvey.pdf) · [archive](docs/references/harvey-liu-evaluating-trading-strategies.pdf)
-- BlockWest — [Measuring performance](https://blockwest.co/learn/trading-performance-metrics-explained/) · [archive](docs/references/blockwest-performance-metrics.md)
-- QuantPower — [Read a Strategy Backtest Report](https://quantpower.tech/backtest-performance-metrics) · [archive](docs/references/quantpower-backtest-report.md)
-- Wikipedia — [Sharpe ratio](https://en.wikipedia.org/wiki/Sharpe_ratio) · [archive](docs/references/wikipedia-sharpe-ratio.md)
-- ml4trading — [Deflated Sharpe Ratio](https://www.ml4trading.io/docs/diagnostic/methods/deflated-sharpe-ratio/) · [archive](docs/references/ml4trading-deflated-sharpe.md)
-- Investopedia — [What's a Good Sharpe Ratio](https://www.investopedia.com/ask/answers/010815/what-good-sharpe-ratio.asp) · [archive](docs/references/investopedia-good-sharpe.md)
+The remaining vetoes cover costs excluded, look-ahead checks marked false, absent out-of-sample validation, unclear rules, known bias, same-close fills, `validation=none`, less than one year, fewer than 30 trades, nonpositive net expectancy, profit factor below 1.1 or baseline drawdown above 50%. Leave unknown fields null so required gaps are reported as incomplete.
 
-Weights, anchors, profiles, grade caps and score thresholds are this project's research defaults, not copied from any single source. Archived copies remain the property of their authors.
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `scored` | Read the numeric result and decision. Success only confirms the calculation. |
+| 1 | `incomplete` or `veto` | No numeric result. Inspect `missing` or `veto`. |
+| 2 | `invalid` | Correct types, duplicate keys, units or contradictory evidence. JSON errors go to stderr. |
 
-## Migrating from v1.6
+**Live decision** · `not_ready` follows a veto or failed execution check. `insufficient_evidence` calls for more evidence or resolution of caps, warnings or validation gaps. `manual_review` requires forward validation with complete checks and no unresolved issues. A human still decides whether the strategy is suitable.
 
-- Rebuild inputs with the new template. Set `profile`, `validation` and the applicable `execution` checks. Replace Monte Carlo and parameter sensitivity labels with numeric evidence. A supplied DSR requires `trials_k` and a matching `trial_sharpes_daily` array.
-- Use JSON booleans and finite numbers. For 18%, enter `0.18` in probability fields and `18` in percentage fields. Missing core risk inputs prevent scoring. Do not compare totals across scoring versions.
-- Exit codes are `0` for scored, `1` for incomplete or vetoed, and `2` for invalid input.
+## 7. Upgrade and verify
 
-## Install and test
-
-Copy the entire [skill directory](skill) as `trading-strategy-scorecard/` in your agent’s skills directory. For project-local Codex use `.agents/skills/`. Repository adapters follow [AGENTS.md](AGENTS.md). Include the [MIT license](LICENSE) when redistributing.
-
-To upgrade an existing installation, replace its packaged files together. Keep personal settings and reports outside the installation folder. Check that [VERSION](VERSION), [skill metadata](skill/SKILL.md) and [the scoring model](skill/scripts/model.py) agree. Run both test suites from the repository root.
+When migrating from 3.1, rerun 5× and 10×, populate both leverage columns and supply the baseline margin object where applicable. Legacy seven- and eight-column files load. Missing observations cannot earn the affected points. Zero-trade rows require zero net, drawdowns, risk and both leverage ratios when supplied. Omit untested runs. Older reports need their original version for reproduction. Recompute comparisons under one policy.
 
 ```sh
 python -B -X utf8 -m unittest discover -s tests -v
 python -B -X utf8 -m unittest discover -s skill/tests -v
 ```
 
-Report issues with synthetic inputs and the Python version. Never post account data. For research only.
+Run both suites from the repository root. The [repository tests](tests/) exercise the CLI, documentation and examples. The [packaged tests](skill/tests/) verify boundary conditions, older inputs and the margin screen. To report a problem, include the Python version, command and minimal synthetic inputs in [Issues](https://github.com/HsinPu/trading-strategy-scorecard/issues). Keep account data private.
 
-Source material is archived under [docs/](docs/README.md).
+## 8. References and licensing
+
+The following 16 references informed the metric definitions, statistical methods and backtest interpretation. The [archive index](docs/README.md) records the original sources. **Weights, grade limits, volatility checkpoints, example margin rates and readiness rules are project research choices.** They have no cross-market calibration.
+
+| Publication | Topic | Local archive |
+| --- | --- | --- |
+| Bailey, Borwein, López de Prado & Zhu · [The Probability of Backtest Overfitting](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf) | Overfitting probability and CSCV | [Copy](docs/references/bailey-backtest-overfitting.pdf) |
+| Bailey & López de Prado · [The Deflated Sharpe Ratio](https://davidhbailey.com/dhbpapers/deflated-sharpe.pdf) | Multiple trials and non-normal returns | [Copy](docs/references/bailey-deflated-sharpe.pdf) |
+| Harvey & Liu · [Evaluating Trading Strategies](https://www.stat.berkeley.edu/~aldous/157/Papers/harvey.pdf) | Evidence and statistical significance | [Copy](docs/references/harvey-liu-evaluating-trading-strategies.pdf) |
+| CME Group · [Moving Beyond the Illusion of Backtests](https://www.cmegroup.com/articles/2026/moving-beyond-the-illusion-of-backtests.html) | Selection bias and backtest limits | [Copy](docs/references/cme-moving-beyond-backtests.md) |
+| Portfolio Lab · [Deflated Sharpe ratio](https://portfolio-lab.net/knowledge/deflated-sharpe-ratio) | DSR interpretation | [Copy](docs/references/portfoliolab-deflated-sharpe.md) |
+| ml4trading · [Deflated Sharpe Ratio](https://www.ml4trading.io/docs/diagnostic/methods/deflated-sharpe-ratio/) | DSR implementation notes | [Copy](docs/references/ml4trading-deflated-sharpe.md) |
+| Quant Memo · [Walk-Forward Efficiency Ratio](https://quantmemo.com/concepts/walk-forward-efficiency-ratio) | Walk-forward efficiency | [Copy](docs/references/quantmemo-walk-forward-efficiency.md) |
+| QuantMonitor · [System Quality Number (SQN)](https://quantmonitor.net/system-quality-number-sqn/) | System Quality Number | [Copy](docs/references/quantmonitor-sqn.md) |
+| Wikipedia · [Sharpe ratio](https://en.wikipedia.org/wiki/Sharpe_ratio) | Sharpe ratio definition | [Copy](docs/references/wikipedia-sharpe-ratio.md) |
+| Investopedia · [What's a Good Sharpe Ratio](https://www.investopedia.com/ask/answers/010815/what-good-sharpe-ratio.asp) | Sharpe ratio interpretation | [Copy](docs/references/investopedia-good-sharpe.md) |
+| TraderEdge · [Profit Factor, Win Rate & Expectancy](https://traderedge.app/blog/profit-factor-win-rate-expectancy) | Net expectancy and profit factor | [Copy](docs/references/traderedge-profit-factor.md) |
+| BlockWest · [Measuring performance](https://blockwest.co/learn/trading-performance-metrics-explained) | Risk and return measures | [Copy](docs/references/blockwest-performance-metrics.md) |
+| Stratifyre · [Performance Metrics](https://stratifyre.com/docs/backtesting/performance-metrics/) | Metric glossary | [Copy](docs/references/stratifyre-performance-metrics.md) |
+| QuantPower · [Read a Strategy Backtest Report](https://quantpower.tech/backtest-performance-metrics) | Reading backtest reports | [Copy](docs/references/quantpower-backtest-report.md) |
+| StrategyQuant · [Ranking (Fitness)](https://strategyquant.com/doc-new/ranking/) | Ranking and optimization criteria | [Copy](docs/references/strategyquant-ranking.md) |
+| TraderEdge · [What Is EdgeScore?](https://traderedge.app/blog/what-is-edgescore) | An example of composite scoring | [Copy](docs/references/traderedge-edgescore.md) |
+
+For Taiwan index futures, see the Taiwan Futures Exchange’s [contract specification](https://www.taifex.com.tw/cht/2/tX) for point value and [margin methodology](https://www.taifex.com.tw/cht/5/margingReqIndexFut?menuid1=12) for the link between contract exposure and margin. The demo’s 5% and 4% are illustrative. Verify the rates and rules applicable to your own period.
+
+The code and skill are distributed under the [MIT license](LICENSE). Archived sources belong to their respective owners. This tool supports research only.

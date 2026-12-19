@@ -1,5 +1,5 @@
 ---
-description: Trading Strategy Scorecard v3.1.0 usage under AGENTS.md
+description: Trading Strategy Scorecard v3.2.0 usage under AGENTS.md
 globs:
 alwaysApply: true
 ---
@@ -9,3 +9,5 @@ Read and follow `AGENTS.md` at the repository root before doing anything in this
 The CLI is the scoring authority — `python -X utf8 skill/scripts/scorecard.py <settings.json> --json`. Add `--equity/--trades/--candidates/--folds/--stress/--scenarios` CSVs when available. Read `skill/references/scorecard.md` for contracts, profiles and columns. Start from `skill/templates/metrics-template.json`. Confirm `costs_included`, `fill_rule`, `lookahead_checked`, `has_oos`, `params_frozen`, `rules_clear`, `known_bias` and the profile's execution checks with the user — never assume true. Report quality, raw grade and caps, confidence, readiness, seven layers, weakest items, missing/failed checks and warnings. End each review with the overall score out of 100 and the live decision from the CLI summary. Never authorize trades, size orders or promise profits.
 
 For layer G, report both first drawdown crossings and each volatility multiple above the risk limit. Identify missing capital marks and any required revalidation.
+
+Check 1.5×, 2×, 3×, 5× and 10× volatility evidence. Report missing leverage observations and explain any F1 margin override. Distinguish assumed margin rates from observed capital shortfalls.
