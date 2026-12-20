@@ -3,7 +3,7 @@
 Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/scorecard.md) for Codex, Hermes, Claude Code, Gemini CLI, Copilot, Cursor and Aider. Run from skill/ or prefix scripts and templates with skill/ from this root.
 
 - Confirm audit facts. Never supply invented values or convert missing execution evidence to passed checks.
-- Use the CLI as the scoring authority. Report missing data or vetoes without a score. Include quality, grade limits, coverage, readiness, weakest items and warnings. Close each review with the CLI summary from SKILL.md, including overall points out of 1,000 and 100, all active limits and a reasoned live decision. No trading approval, trading instructions or profit promises.
+- Open every review with the [summary table](skill/references/scorecard.md#評分總結) from the reconciled CLI output. Show the manual-review verdict, both score scales, final grade and eligibility first. Give the main reason and separate confidence before the layers, grade limits, execution evidence and warnings. Preserve official scores when review is blocked. Withhold the score and grade for vetoed or incomplete cases. Never authorize trading or promise returns.
 - Keep the runtime standard-library only. Separate input analytics, policy and CLI. Change anchors or weights only for explicit version work. Sync VERSION, model.py, skill metadata, both READMEs, references, adapters and examples.
 - Run `python -B -X utf8 -m unittest discover -s tests -v` and `python -B -X utf8 -m unittest discover -s skill/tests -v` before release. Publish synthetic fixtures only. See [MEMORY.md](MEMORY.md).
 - Keep both READMEs aligned by section. Check commands, CSV headers, profile names, scoring thresholds and link targets in both languages before publishing.

@@ -64,6 +64,14 @@ G1 checks enforcement, baseline P95, all-run maximum and budget. A missing decla
 
 ## 6. Read the result
 
+Open every evaluation with one summary row per strategy and period. State the main reason and show evidence confidence separately, then give layer and item details. The [synthetic example](skill/templates/metrics-example.json) produces this summary.
+
+| Verdict | Official score /1,000 | Score /100 | Final grade | Human review |
+|---|---:|---:|---|---|
+| **Passed** | **943.85** | **94.385** | A | Eligible |
+
+Passing means eligibility for human review. A scored strategy may still fail that gate and retain both scores. For a veto, show **Failed**, withhold both totals and the grade, and lead with the veto reason. For incomplete evidence, show **Pending evidence** and name the missing input. Never replace a withheld total with zero, confidence or a subtotal.
+
 Use summary.overall_score, max_score, score_percent, raw_grade and quality_grade. Confidence measures evidence coverage separately. Only an unrounded total ≥850, final grade ≥A−, verified forward stage, complete passing checks and no active restrictions or unresolved warnings permit manual_review. The other decisions are insufficient_evidence and not_ready. No result grants trading permission.
 
 | State | Exit | Result |
