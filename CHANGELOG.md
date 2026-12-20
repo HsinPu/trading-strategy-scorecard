@@ -1,5 +1,12 @@
 # Changelog · 版本紀錄
 
+## v4.1.0
+
+- Repeated historical or walk-forward selection and reuse of stress results reduce D2 and D5. E3 tests deployed parameters and applicable retraining on matched regular and extreme prices.
+- G1 now measures realized loss overruns. G4 includes doubled all-in costs with delayed entry and exit in both extreme market families. Missing mandatory replays withhold the official result. Actual funding vetoes apply to all registered accounts.
+- 新增選案稽核、參數登記、複合重播與逐筆成本延遲欄位。維持 33 項及 1,000 分。舊成績請使用原始版本重現，升級需重建計畫。
+- [English](README.md) · [繁體中文](README.zh-TW.md) · [Acceptance](docs/acceptance-v4.1.md)
+
 ## v4.0.0
 
 - Breaking input and output change. Use [v4 evidence](skill/references/scorecard.md) and a complete manifest. Preserve old results with their original release.

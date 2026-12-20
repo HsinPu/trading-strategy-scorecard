@@ -52,7 +52,7 @@ def execution(m, missing):
     active = [(a["symbol"],a.get("rates")) for a in m["assets"] if
               (a["symbol"], "margin") in expected or (a["symbol"], "liquidation") in expected]
     runs = [("baseline",m.get("base_exposures",{}),True)]
-    runs.extend((r["run_id"],r.get("exposures",{}),bool(r.get("fills"))) for r in m["scenarios"])
+    runs.extend((r["run_id"],r.get("exposures",{}),bool(r.get("fills"))) for r in m["scenarios"] + m["challenges"])
     for rid, positions, traded in runs:
         keys(positions,[s for s,_ in active],rid+" exposures")
         for s,rates in active:

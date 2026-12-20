@@ -93,8 +93,47 @@ def schedule_runs(symbols, extra):
     return rows
 
 
+def challenge_schedule(m, tasks, symbols, missing):
+    """Bind the complete matrix before evaluating any account. Reuse price paths."""
+    variants = m["perturbations"]
+    if m.get("fitted") is None:
+        missing.append("fitted")
+    for v in variants:
+        require(v.get("scope") in ("deployment", "training"), "perturbation scope")
+        label(v.get("change"), "perturbation change")
+    scopes = {v["scope"] for v in variants}
+    if "deployment" not in scopes:
+        missing.append("deployment perturbations")
+    if m.get("fitted") and "training" not in scopes:
+        missing.append("training perturbations")
+    require(m.get("fitted") is not False or "training" not in scopes, "training on non-fitted strategy")
+    require(len({(v["scope"], v["change"]) for v in variants}) == len(variants), "duplicate change")
+    maximum = max(t["level"] for t in tasks if t["kind"] == "adaptive")
+    parents = [t for t in tasks if (t["kind"] == "adaptive" and t["level"] == maximum)
+               or (t["kind"] == "target" and t["level"] == 5)]
+    baseline = dict(run_id="baseline", level=0, symbols=symbols)
+    runs = []
+    for parent in [baseline, *parents]:
+        rid = parent["run_id"]
+        spec = dict(parent_id=rid, level=parent["level"], symbols=parent["symbols"])
+        for i, v in enumerate(variants, 1):
+            runs.append(dict(spec, run_id=f"parameter-{i}-{rid}", kind="parameter",
+                             variant=v["variant"], cost_multiple=1, delay_bars=0))
+        if rid != "baseline":
+            for delay in (1, 2):
+                runs.append(dict(spec, run_id=f"compound-{delay}-{rid}", kind="compound",
+                                 cost_multiple=2, delay_bars=delay))
+    ids = [t["run_id"] for t in tasks + runs] + ["baseline"]
+    require(len(ids) == len(set(ids)), "reserved challenge run_id")
+    return runs
+
+
 def manifest(settings, export=False):
-    m = normalize(settings)
+    return _manifest(normalize(settings), export)
+
+
+def _manifest(m, export=False):
+    """Internal entry for the already validated, normalized scorecard bundle."""
     assets = {a["symbol"]: a for a in m["assets"]}
     symbols = sorted(assets)
     tasks = schedule_runs(symbols, m["extra"])
@@ -136,7 +175,9 @@ def manifest(settings, export=False):
     if m.get("funding_line") is not None:
         context["funding_line"] = m["funding_line"]
     context["budget"] = {k: m.get("risk_control", {}).get(k) for k in ("budget_status", "budget_pct")}
-    plan_id = digest([context, m["bars"], tasks])
+    challenges = challenge_schedule(m, tasks, symbols, missing)
+    context.update(fitted=m.get("fitted"), perturbations=m["perturbations"])
+    plan_id = digest([context, m["bars"], tasks, challenges])
     transformed = {}
     for task in tasks:
         hashes, directions, prices = {}, {}, {}
@@ -150,19 +191,31 @@ def manifest(settings, export=False):
                 value = plan["targets"][level-1] if t else level
                 key = (s, kind, value)
                 if key not in transformed:
-                    transformed[key] = transform(bars, assets[s], plan, value, t)
-                path, stats = transformed[key]
+                    prices_out, stats = transform(bars, assets[s], plan, value, t)
+                    transformed[key] = (digest(prices_out), prices_out if export else None, stats)
+                    del prices_out
+                hashes[s], path, stats = transformed[key]
                 if t:
                     directions[s] = dict(stats, points=value)
             else:
-                path = [[b[k] for k in ("at", "open", "high", "low", "close")] for b in bars]
-            hashes[s] = digest(path)
+                key = (s, "original")
+                if key not in transformed:
+                    path = [[b[k] for k in ("at", "open", "high", "low", "close")] for b in bars]
+                    transformed[key] = (digest(path), path if export else None)
+                hashes[s], path = transformed[key]
             if export:
                 prices[s] = path
         task.update(market_id=digest(hashes), directions=directions)
         if export:
             task["prices"] = prices
+    by_id = {t["run_id"]: t for t in tasks}
+    # The gap and execution tasks supply unmodified prices to the external engine.
+    by_id["baseline"] = by_id["execution"]
+    for task in challenges:
+        parent = by_id[task["parent_id"]]
+        task.update(plan_id=plan_id, market_id=parent["market_id"], directions=parent["directions"])
     summary = {s: dict(p["coverage"], target_id=p["target"]["plan_id"],
                        targets=p["target"]["targets"], anchor=assets[s]["anchor"]) for s, p in plans.items()}
-    return dict(plan_id=plan_id, tasks=tasks, coverage=summary, missing=missing,
+    return dict(plan_id=plan_id, tasks=tasks, challenges=challenges, perturbations=m["perturbations"],
+                coverage=summary, missing=missing,
                 schedules=plans if export else None)

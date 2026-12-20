@@ -4,10 +4,11 @@ from statistics import median
 
 from adaptive import GRID
 from inputs import instant, require, number, label, boolean, unique, utc
-from replays import manifest
+from challenges import apply_challenges, check_frictions, clip, realized
+from replays import _manifest
 
-LABELS = ("initial_risk_limit", "volatility_adaptation", "reverse_stress",
-          "gap_and_execution", "risk_drift")
+LABELS = ("planned_and_realized_risk", "volatility_adaptation", "reverse_stress",
+          "gap_execution_and_compound", "risk_drift")
 DD_LIMITS = (10, 15, 20, 25, 30)
 CAPITAL_DD = "drawdown_capital_pct"
 
@@ -48,10 +49,6 @@ def finite(v):
     return type(v) in (int, float) and math.isfinite(v)
 
 
-def clip(x):
-    return max(0, min(1, x))
-
-
 def path_stats(path, capital):
     peak = capital
     dd = cash = 0
@@ -84,7 +81,14 @@ def funding_event(path, line, reported=None):
 def replay(row, task, m, missing, veto):
     rid = task["run_id"]
     issues = []
-    for field in ("plan_id", "market_id", "symbols", "level", "kind"):
+    identity = ("plan_id", "market_id", "symbols", "level", "kind")
+    if "parent_id" in task:
+        identity += ("parent_id", "cost_multiple", "delay_bars")
+        if "variant" in task:
+            identity += ("variant",)
+        else:
+            require("variant" not in row, rid+" unexpected variant")
+    for field in identity:
         if field not in row:
             issues.append(field)
         else:
@@ -135,6 +139,11 @@ def replay(row, task, m, missing, veto):
         net = math.fsum(x[2] for x in fills)
         out.update(trades=len(fills), max_risk_pct=100*max((x[3] for x in fills), default=0)/capital,
                    closed_net=net, fees=math.fsum(x[4] for x in fills))
+        budget = m.get("risk_control", {}).get("budget_pct")
+        out["realized"] = realized(fills, capital, budget)
+        loss = -math.fsum(min(0, x[2]) for x in fills)
+        out["pf"] = math.fsum(max(0, x[2]) for x in fills)/loss if loss else None
+        check_frictions(row, task, fills, out, issues)
         if "open_change" not in row:
             issues.append("open_change")
         elif path:
@@ -160,15 +169,17 @@ def stage_points(run, baseline, minimum, limit, history, threshold):
                 G2=g2, G3=g3, combined=g2+g3 if None not in (g2,g3) else None)
 
 
-def aggregate(rows, n, baseline, dd, risk, budget, verified):
+def aggregate(rows, n, baseline, dd, risk, budget, verified, compounds=()):
+    """Single-shock components before the mandatory realized-risk and compound pass."""
     minimum = max(30, (n+4)//5)
     limit = min(3, budget) if budget is not None else None
-    peak = max([risk.get("max_pct", 0)] + [r.get("max_risk_pct", 0) for r in rows])
+    risk_rows = [*rows, *compounds]
+    peak = max([risk.get("max_pct", 0)] + [r.get("max_risk_pct", 0) for r in risk_rows])
     breach = budget is not None and 0 < budget < peak
     g1 = None
     if breach or budget == 0:
         g1 = 0
-    elif budget and risk.get("p95_pct") is not None and all("max_risk_pct" in r for r in rows):
+    elif budget and risk.get("p95_pct") is not None and all("max_risk_pct" in r for r in risk_rows):
         g1 = (15*(verified is True)+10*(risk["p95_pct"] <= 2)+10*(peak <= 3)+5*(budget <= 3))
     if budget == 0:
         limit = 3
@@ -253,24 +264,35 @@ def assess(m, base, missing, veto):
         missing.append("current_multiple")
     else:
         number(current, "current_multiple", 0)
-    plan = manifest(m)
+    plan = _manifest(m)
     missing.extend(plan["missing"])
-    supplied = {r["run_id"]: r for r in m["scenarios"]}
-    rows = []
-    for task in plan["tasks"]:
-        rid = task["run_id"]
-        row = supplied.pop(rid, None)
-        if row is None or any(m.get(k) is None for k in ("start", "end", "capital", "unit")):
-            missing.append(rid)
-            rows.append(dict(task, issues=["missing replay"]))
-        else:
-            checked = replay(row, task, m, missing, veto)
-            if not base.get("trades"):
-                checked["issues"].append("baseline trade count")
-            rows.append(checked)
-    require(not supplied, f"unregistered runs {list(supplied)}")
+    absent = [key for key in plan["missing"] if key == "fitted" or key.endswith(" perturbations")]
+    if absent and any(t.get("plan_id") and t["plan_id"] != plan["plan_id"]
+                      for t in m["scenarios"] + m["challenges"]):
+        raise ValueError("mismatched plan_id, missing "+", ".join(absent)+". Restore the registration first.")
+
+    def verify_set(name, tasks):
+        supplied = {r["run_id"]: r for r in m[name]}
+        rows = []
+        for task in tasks:
+            rid = task["run_id"]
+            row = supplied.pop(rid, None)
+            if row is None or any(m.get(k) is None for k in ("start", "end", "capital", "unit")):
+                missing.append(rid)
+                rows.append(dict(task, issues=["missing replay"]))
+            else:
+                checked = replay(row, task, m, missing, veto)
+                if not base.get("trades"):
+                    checked["issues"].append("baseline trade count")
+                rows.append(checked)
+        require(not supplied, f"unregistered runs {list(supplied)}")
+        return rows
+
+    rows = verify_set("scenarios", plan["tasks"])
+    challenges = verify_set("challenges", plan["challenges"])
+    compounds = [r for r in challenges if r["kind"] == "compound"]
     result = aggregate(rows, base.get("trades", 0), base.get("net"), base.get("worst"),
-                       base.get("risk_control", {}), budget, verified)
+                       base.get("risk_control", {}), budget, verified, compounds)
     if result["drift"] is None:
         missing.append("risk thirds")
     if not base.get("trades"):
@@ -282,4 +304,5 @@ def assess(m, base, missing, veto):
     result.update(plan_id=plan["plan_id"], coverage=plan["coverage"], current_multiple=current,
                   range_limit=bound, current_outside=current is not None and current > bound,
                   complete=sum(not r["issues"] for r in rows), required=len(rows))
+    apply_challenges(m, base, result, challenges, missing)
     return result

@@ -2,6 +2,7 @@
 import math
 
 from anchors import ANCHORS, _interp
+from challenges import selection_audit
 from evidence import baseline
 from inputs import AUDIT, CONTEXT, VERSION, digest, normalize
 from margin import execution
@@ -41,7 +42,34 @@ def simulation_score(b):
     return 25*ratio*(.5+math.fsum(w*clip(1-b[k]/limit) for k,w,limit in penalty if b.get(k) is not None))
 
 
+def sensitivity_score(b):
+    """Scale the original E3 curve independently on regular and stressed markets."""
+    values = []
+    for name, weight in (("regular", 15), ("extreme", 20)):
+        group = b["sensitivity"][name]
+        group["maximum"] = weight
+        if group["zero_component"] is None or b.get("net") is None or b["net"] <= 0:
+            points = None
+        elif group["zero_component"]:
+            points = 0
+        else:
+            points = weight * (curve_score("E3", group["worst_pct"])/POINTS["E3"])
+        group["points"] = points
+        values.append(points)
+    return math.fsum(values) if None not in values else None
+
+
 def contribution(code, b):
+    if code == "E3" and "sensitivity" in b:
+        return sensitivity_score(b)
+    if code in ("D2", "D5") and "selection_audit" in b:
+        factor = b["selection_audit"]["factor"]
+        if factor is None:
+            return None
+        v = b.get(NAMES[code])
+        base = curve_score(code, v) if v is not None else 0
+        b["selection_audit"][code] = dict(before=base, deduction=base*(1-factor), points=base*factor)
+        return base*factor
     v = b.get(NAMES[code])
     if v is None:
         return 0 if code in ("D2","D5") else None
@@ -128,6 +156,8 @@ def decision(status, total, final, caps, phase, failed, notes):
 def comparison_key(m):
     fields = [k for k in CONTEXT if k not in ("strategy_id","params_id","frozen_at","source")]
     settings = {k:m.get(k) for k in fields+["version","assets","extra","regimes","simulation","portfolio"]}
+    settings.update(perturbations=m["perturbations"], fitted=m.get("fitted"),
+                    selection={k:v for k,v in (m.get("selection_audit") or {}).items() if k!="source"})
     settings.update(funding_line=m.get("funding_line"),weights=POINTS, bars=digest(m["bars"]), risk={k:v for k,v in
                     m.get("risk_control",{}).items() if k not in ("limit_source","limit_verified")})
     return digest(settings)
@@ -170,6 +200,7 @@ def score(settings):
         veto.append("no validation")
     notes = list(m.get("warnings",[]))
     b = baseline(m, missing, veto, notes)
+    b["selection_audit"] = selection_audit(m, b, missing)
     f = execution(m, missing)
     g = assess(m,b,missing,veto)
     for k, test in (("trades",lambda x:x<30),("backtest_years",lambda x:x<1),
@@ -187,7 +218,7 @@ def score(settings):
     if g["limit_verified"] is False:
         notes.append("limit check failed")
     raw_g = [dict(budget=g["budget_pct"],verified=g["limit_verified"],max_pct=g["max_risk_pct"],
-                  p95_pct=g["baseline_risk"].get("p95_pct")), g["selected"], g["selected"], g["worst_g4"], g["drift"]]
+                  p95_pct=g["baseline_risk"].get("p95_pct"), realized=g["actual_risk"]), g["selected"], g["selected"], g["worst_g4"], g["drift"]]
     items, scores = {}, {}
     for code, maximum in POINTS.items():
         key = NAMES[code]
@@ -198,6 +229,10 @@ def score(settings):
             points, origin = maximum*int(raw is True), "execution"
         else:
             raw, points, origin = b.get(key), contribution(code,b), "baseline"
+            if code == "E3":
+                raw, origin = b["sensitivity"], "matched replays"
+            if code in ("D2", "D5"):
+                origin = "selection_audit"
         state = "unknown" if raw is None or points is None else "verified"
         if points is None:
             if b.get("net",1)<=0 and code in ("D4","E3","E4","G2","G4"):
@@ -209,7 +244,7 @@ def score(settings):
         if code in f["failed"]:
             state = "failed"
         items[code] = dict(rule=code, field=key, raw=raw, points=points, maximum=maximum,
-                           unit=UNITS.get(code,"check" if code.startswith("F") else "see resilience"),
+                           unit="matched pairs" if code=="E3" else UNITS.get(code,"check" if code.startswith("F") else "see resilience"),
                            state=state, source=origin)
         scores[code] = points
     layers = {}
@@ -224,8 +259,13 @@ def score(settings):
         percent = total/10
         raw_grade = grade(total)
         final = max([raw_grade,*caps.values()], key=ORDER.index)
-    coverage = dict(statistics=30*sum(b.get(k) is not None for k in EVIDENCE)/len(EVIDENCE),
-                    stress=10*g["complete"]/g["required"], execution=20*(7-len(f["unknown"]))/7,
+    observed = {k for k in EVIDENCE if b.get(k) is not None}
+    if b["selection_audit"]["factor"] is None:
+        observed.difference_update(("dsr", "pbo"))
+    if scores["E3"] is None:
+        observed.discard("param_sensitivity")
+    coverage = dict(statistics=30*len(observed)/len(EVIDENCE),
+                    stress=10*g["total_complete"]/g["total_required"], execution=20*(7-len(f["unknown"]))/7,
                     frozen=10*int(m.get("params_frozen") is True), sample=min(10,b.get("trades",0)/10),
                     validation={"historical":5,"untouched":15,"forward":20}[b["phase"]]
                     if m.get("validation") not in (None,"none") else 0)
@@ -241,4 +281,4 @@ def score(settings):
                 raw_grade=raw_grade,grade=final,confidence=confidence,coverage=coverage,
                 caps=caps,notes=notes,missing=sorted(set(missing)),veto=sorted(set(veto)),items=items,
                 layers=layers,scores=scores,baseline=b,execution=f,resilience=g,
-                context={k:m.get(k) for k in CONTEXT + AUDIT + ["assets","funding_line","regimes","risk_control"]},comparison_key=comparison_key(m))
+                context={k:m.get(k) for k in CONTEXT + AUDIT + ["assets","funding_line","regimes","risk_control","fitted","perturbations","selection_audit"]},comparison_key=comparison_key(m))

@@ -1,1 +1,1 @@
-exposures,fills,kind,level,market_id,open_change,path,plan_id,run_id,shock,shortfall,source,symbols
+run_id,plan_id,kind,level,symbols,source,market_id,fills,path,shortfall,first_shortfall_at,exposures,shock,open_change

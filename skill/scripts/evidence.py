@@ -191,10 +191,10 @@ def baseline(m, missing, veto, notes):
     costs, variants = {}, {}
     for r in m["stress"]:
         require(r["kind"] in ("parameter","cost"), "stress kind")
-        if not all(k in r for k in ("source","net","pf")):
+        if not all(k in r for k in ("source","net")) or (r["kind"]=="cost" and "pf" not in r):
             missing.append("stress "+r["variant"])
             continue
-        require(r["pf"]>=0, "stress PF")
+        require(r.get("pf", 0)>=0, "stress PF")
         if r["kind"] == "parameter":
             variants[r["variant"]] = r["net"]
         else:

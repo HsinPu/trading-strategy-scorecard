@@ -27,6 +27,42 @@ def replay(paths, capital, cost=1, gap=1, skip=0):
     return fills,equity
 
 
+def delayed(paths, capital, delay, multiple):
+    """New signals while an entry or exit is pending are ignored for this example."""
+    cash = capital
+    fills, equity, receipts = [], [], []
+    pending = {}
+    next_signal = 0
+    cost = 1 * multiple
+    for j, bars in enumerate(zip(*paths.values())):
+        at = bars[0][0]
+        if j == next_signal:
+            next_signal += 1 + 2*delay
+            if j + 2*delay < min(map(len, paths.values())):
+                pending = {s:(j, None) for s in paths}
+        floating = 0
+        for s, (_, o, _, _, c) in zip(paths, bars):
+            if s not in pending:
+                continue
+            signal, entry = pending[s]
+            if j == signal + delay:
+                pending[s] = (signal, o)
+                entry = o
+            if entry is None:
+                continue
+            if j == signal + 2*delay:
+                pnl = c-entry-cost
+                cash += pnl
+                tid = s+str(signal)
+                fills.append([tid, at, pnl, 24+cost, cost])
+                receipts.append([tid, 1, cost, delay, j-(signal+delay)])
+                del pending[s]
+            else:
+                floating += c-entry-cost
+        equity.append([at, cash+floating])
+    return fills, equity, receipts
+
+
 def generate(profiles=("generic",), traits=()):
     capital = 12000
     start = date(2020,1,1)
@@ -35,6 +71,9 @@ def generate(profiles=("generic",), traits=()):
              account="demo",currency="USD",unit=.01,source="demo.py",frozen_at=days[174]+"T00:00:00Z",
              timezone="UTC",fill_rule="next_open",costs="1 per unit",sizing="one per symbol",benchmark_pp=0,
              capital=capital,start=days[0],end=days[-1],validation="historical",base_shortfall=False,
+             fitted=False, perturbations=[dict(variant="skip", scope="deployment", change="skip every 31st bar")],
+             selection_audit=dict(rounds=1, walk_reused=False, stress_reused=False, trials=3,
+                                  source="demo.py synthetic single batch"),
              risk_control=dict(budget_status="declared",budget_pct=2,limit_verified=True,
                                limit_source="synthetic boundary test",current_multiple=1),
              simulation=dict(runs=100,seed=161,maintenance=100),regimes=["low","medium","high"],
@@ -92,7 +131,9 @@ def generate(profiles=("generic",), traits=()):
 
 def rerun(m):
     plan = manifest(m, export=True)
-    m["scenarios"] = []
+    m["scenarios"], m["challenges"] = [], []
+    markets = {task["run_id"]: task["prices"] for task in plan["tasks"]}
+    markets["baseline"] = markets["execution"]
     for task in plan["tasks"]:
         paths = task.pop("prices")
         task.pop("directions")
@@ -101,6 +142,23 @@ def rerun(m):
         fills, path = replay(paths,m["capital"],cost,gap)
         m["scenarios"].append(dict(task, source="demo.py",fills=fills,path=path,shortfall=False,
                                    exposures=m["base_exposures"],open_change=0,shock=(gap-1)*.5+cost-1))
+    for task in plan["challenges"]:
+        task.pop("directions")
+        paths = markets[task["parent_id"]]
+        if task["kind"] == "parameter":
+            fills, path = replay(paths, m["capital"], skip=31)
+            if task["parent_id"] == "baseline":
+                # Derive the fixture's summary again when tests replace the market.
+                pnls = [t[2] for t in fills]
+                loss = -sum(min(0, x) for x in pnls)
+                for row in m["stress"]:
+                    if row["kind"] == "parameter" and row["variant"] == task["variant"]:
+                        row.update(net=sum(pnls), pf=sum(max(0,x) for x in pnls)/loss if loss else None)
+        else:
+            fills, path, task["frictions"] = delayed(paths, m["capital"], task["delay_bars"],
+                                                       task["cost_multiple"])
+        m["challenges"].append(dict(task, source="demo.py", fills=fills, path=path, shortfall=False,
+                                    exposures=m["base_exposures"], open_change=0))
     return m
 
 

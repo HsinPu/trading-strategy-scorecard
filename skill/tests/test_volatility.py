@@ -112,7 +112,7 @@ class PolicyTests(unittest.TestCase):
                              {"forward nonpositive":"B"})
 
     def test_partial_a3_no_score(self):
-        r=score(dict(version="4.0.0",profit_factor=1.36))
+        r=score(dict(version="4.1.0",profit_factor=1.36))
         self.assertEqual(r["status"],"incomplete")
         self.assertAlmostEqual(r["scores"]["A3"],15.1875)
         self.assertIn("A3 profit_factor",render(r))
@@ -156,7 +156,9 @@ class PolicyTests(unittest.TestCase):
         m.update(stages=[],validation="forward")
         self.assertEqual(score(m)["grade"],"B")
         m["risk_control"].pop("limit_verified")
-        self.assertEqual(score(m)["scores"]["G1"],25)
+        g = score(m)["resilience"]
+        self.assertEqual(g["actual_risk"]["planned_points"],25)
+        self.assertAlmostEqual(g["scores"]["G1"],25*(1-.125*7/26))
         m["risk_control"].update(budget_status="none")
         del m["risk_control"]["budget_pct"]
         r=score(rerun(m))

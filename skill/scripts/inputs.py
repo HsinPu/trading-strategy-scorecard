@@ -6,7 +6,7 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 AUDIT = "costs_included lookahead_checked has_oos params_frozen rules_clear known_bias".split()
 TABLES = {
     "equity": "date equity flow open_pnl",
@@ -18,6 +18,8 @@ TABLES = {
     "walk": "train_end start end is_cagr oos_cagr",
     "candidates": "",
     "scenarios": "run_id plan_id kind level symbols source market_id fills path shortfall first_shortfall_at exposures shock open_change",
+    "perturbations": "variant scope change",
+    "challenges": "run_id plan_id kind level symbols source market_id fills path shortfall first_shortfall_at exposures open_change parent_id variant cost_multiple delay_bars frictions",
     "bars": "symbol start session at open high low close",
     "extra": "run_id kind level symbols",
     "assets": "symbol market profile traits tick point_value timezone mode targets reference_price reference_at anchor rates",
@@ -25,9 +27,9 @@ TABLES = {
 CONTEXT = "strategy_id params_id account currency unit source frozen_at timezone fill_rule fill_details costs sizing benchmark_pp capital start end".split()
 KEYS = set(CONTEXT + AUDIT + list(TABLES) + [
     "version", "schema_version", "max_score", "name", "validation", "risk_control", "regimes", "simulation", "base_exposures",
-    "funding_line", "base_shortfall", "first_shortfall_at", "warnings", "profit_factor", "portfolio"])
-NUMERIC = set("equity flow open_pnl pnl fees risk net pf is_cagr oos_cagr level tick point_value reference_price anchor open high low close shock open_change".split())
-NESTED = set("traits targets rates symbols fills path exposures result shortfall unused".split())
+    "selection_audit", "fitted", "funding_line", "base_shortfall", "first_shortfall_at", "warnings", "profit_factor", "portfolio"])
+NUMERIC = set("equity flow open_pnl pnl fees risk net pf is_cagr oos_cagr level tick point_value reference_price anchor open high low close shock open_change cost_multiple delay_bars".split())
+NESTED = set("traits targets rates symbols fills path frictions exposures result shortfall unused".split())
 
 
 def require(ok, message):
@@ -127,9 +129,9 @@ def csv_rows(name, path):
 def validate(m):
     canonical(m)
     keys(m, KEYS, "settings")
-    require(m.get("version") == VERSION, "version: v4.0.0 evidence required. Replay v3 with its original tag.")
+    require(m.get("version") == VERSION, "version: v4.1.0 evidence required. Replay older evidence with its original tag.")
     require(m.get("schema_version", 4) == 4 and m.get("max_score", 1000) == 1000, "v4 schema/denominator")
-    for k in AUDIT + ["portfolio", "base_shortfall"]:
+    for k in AUDIT + ["portfolio", "base_shortfall", "fitted"]:
         if m.get(k) is not None:
             boolean(m[k], k)
     if m.get("funding_line") is not None:
@@ -164,7 +166,7 @@ def validate(m):
             else:
                 require(isinstance(row, dict) and "date" in row, "candidate date")
             for k, v in row.items():
-                if v is None:
+                if v is None or (name=="execution" and k=="source" and isinstance(v, str) and not v.strip()):
                     continue
                 if k in NUMERIC or (not fields and k != "date"):
                     number(v, k)
@@ -172,6 +174,17 @@ def validate(m):
                     boolean(v, k)
                 elif k not in NESTED:
                     label(v, k)
+    if m.get("selection_audit") is not None:
+        audit = m["selection_audit"]
+        keys(audit, "rounds walk_reused stress_reused trials source".split(), "selection_audit")
+        for k in ("rounds", "trials"):
+            if audit.get(k) is not None:
+                require(type(audit[k]) is int and audit[k] >= int(k == "trials"), "selection_audit."+k)
+        for k in ("walk_reused", "stress_reused"):
+            if audit.get(k) is not None:
+                boolean(audit[k], "selection_audit."+k)
+        if audit.get("source") is not None:
+            label(audit["source"], "selection_audit.source")
     for name, fields in (("simulation", "runs seed maintenance"),
                          ("risk_control", "budget_pct budget_status limit_verified limit_source current_multiple")):
         if name in m:
@@ -180,7 +193,8 @@ def validate(m):
 
 def normalize(m):
     validate(m)
-    m = parse(canonical(m))
+    # validate already rejects nonfinite numbers. Copy once before normalizing.
+    m = json.loads(canonical(m), object_pairs_hook=strict_object)
     for section in ("simulation", "risk_control"):
         if section in m:
             m[section] = {k:v for k,v in m[section].items() if v is not None}
@@ -189,12 +203,12 @@ def normalize(m):
             m[k] = utc(m[k])
     ids = dict(assets="symbol", bars="symbol at", equity="date", intraday="at", trades="trade_id",
                stages="stage_id", execution="scope check", scenarios="run_id", extra="run_id",
-               candidates="date", stress="kind variant", walk="start")
+               challenges="run_id", perturbations="variant", candidates="date", stress="kind variant", walk="start")
     for name, fields in ids.items():
         rows = m.get(name, [])
         for row in rows:
             for key in list(row):
-                if row[key] is None:
+                if row[key] is None or (name=="execution" and key=="source" and not row[key].strip()):
                     row.pop(key)
                 elif key == "at" or key.endswith("_at") or (name == "bars" and key == "start"):
                     row[key] = utc(row[key])

@@ -1,6 +1,6 @@
 # Trading Strategy Scorecard
 
-**v4.0.0** · English · [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Agent skill](skill/SKILL.md)
+**v4.1.0** · English · [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Agent skill](skill/SKILL.md)
 
 Evaluate strategy evidence across markets with 33 items, 1,000 points and an independent confidence measure. Inspect each verified item when a total cannot be issued. The originating backtester runs the strategy. This package builds replay paths, checks the returned evidence and explains the result.
 
@@ -8,9 +8,9 @@ Evaluate strategy evidence across markets with 33 items, 1,000 points and an ind
 
 | Verdict | Official score /1,000 | Score /100 | Final grade | Human review |
 |---|---:|---:|---|---|
-| **Passed** | **943.85** | **94.385** | A | Eligible |
+| **Passed** | **928.87** | **92.887** | A | Eligible |
 
-The [synthetic strategy](skill/templates/metrics-example.json) cleared the review threshold, completed all 12 replays and passed the execution checks. This example uses simulated forward evidence and does not authorize trading.
+The [synthetic strategy](skill/templates/metrics-example.json) cleared the review threshold, completed all 19 replays and passed the execution checks. This example uses simulated forward evidence and does not authorize trading.
 
 **Evidence confidence** is 100/100 for this fixture. It measures evidence coverage separately from strategy performance.
 
@@ -25,7 +25,7 @@ python -B -X utf8 skill/scripts/scorecard.py sample/full.json --plan
 python -B -X utf8 skill/scripts/scorecard.py sample/full.json
 ```
 
-The single-asset example above scores 196.483533/200 for risk control (G). The generator writes CSV tables and two JSON forms to the selected directory. Use a fresh output folder.
+The single-asset example above scores 181.504113/200 for risk control (G). The generator writes CSV tables and two JSON forms to the selected directory. Use a fresh output folder.
 
 ## 2. Prepare the evidence
 
@@ -35,15 +35,19 @@ The CLI merges inline arrays with repeatable CSV flags matching their table name
 
 Supply daily candidate return columns for DSR and PBO, chronological walk-forward windows, parameter and cost replays, simulation settings and scope-specific execution checks. Separately declare untouched or forward windows and their first use. Identical evidence is counted once. Conflicting rows, duplicate keys, invalid units and nonfinite numbers fail validation.
 
+Supply `selection_audit` with rounds of decisions informed by the same evaluation period, walk_reused, stress_reused, total trials and a source. Missing disclosure withholds the total. A trial count that disagrees with the candidate columns is invalid. Set `fitted` and register all deployment changes and applicable retraining in [perturbations](skill/templates/perturbations-template.csv), recording the changes and training scope.
+
 ## 3. Adaptive and target replay
 
-Use --plan to export a manifest with schedules and timestamped OHLC paths. Recompute entries, exits, execution, account equity, costs and funding in the source engine. Retain logs with plan_id and market_id. Import all [replay rows](skill/templates/scenarios-template.csv) through --scenarios. The same manifest is rebuilt from the original bars for validation.
+Use --plan to export a manifest with schedules and timestamped OHLC paths. Recompute entries, exits, execution, account equity, costs and funding in the source engine. Retain logs with plan_id and market_id. Import the primary [replay rows](skill/templates/scenarios-template.csv) through --scenarios. The same manifest is rebuilt from the original bars for validation.
 
 For each clock group use the median range a of the last 5 completed sessions and b of the preceding 60. At levels 1.5, 2, 3, 5 and 10 use **1 + (k − 1) × clamp(b/a, 0.25, 2)**. Warmup and zero ranges use k with coverage flags. Today’s range affects later sessions only.
 
 Each symbol has five increasing tick-aligned point targets or percentages of a price known at freeze. For example 10% of 200,000 is 20,000 points. W spans the highest high and lowest low of the previous five completed sessions. Apply **max(1, target/W)** to original price differences including gaps. Count up and down hits from synthetic closes against a persistent origin, reset after a hit and clear on an invalid window. A target can take multiple days. Require both directions on every stressed market. These scenarios do not estimate probability.
 
 One asset requires five target runs. For M ≥ 2 use 5 × (M + 1) including joint and single-asset tests. Take the weakest G2 plus G3 **from the same run** per level. Check all funding events and peak risks. Include a 2× gap and a 2× execution shock and every preregistered extra run.
+
+Replay every change on original prices, the highest adaptive level and all joint and individual highest targets. In each extreme market also double all-in costs while delaying both legs by one bar and then two bars. Recompute fills and equity. Reuse the market specified by `parent_id` and supply [new replay evidence](skill/templates/challenges-template.csv) via `--challenges`, with `frictions` recording each fill’s original and stressed total cost and both realized delays. P changes and H extreme markets add `P × (1 + H) + 2 × H` replays. Check `total_complete / total_required`. A shortfall on any required replay vetoes the score. Missing evidence keeps it pending.
 
 ## 4. Scoring
 
@@ -59,7 +63,18 @@ One asset requires five target runs. For M ≥ 2 use 5 × (M + 1) including join
 
 A measures excess return, expectancy and PF. B measures loss severity and duration. C covers risk-adjusted returns. D covers sample and selection quality. E covers robustness. F combines checks by instrument, trading traits and shared account. G covers risk control. The original [17 curves](skill/scripts/anchors.py) retain 95 nodes. Sum full precision. D4 rewards remaining net after removing the three largest positive trades, reaching 30 at 80% retention. E4 awards up to 10 and 20 at 1.5× and 2× costs using net retention when PF ≥ 1.10. E5 awards 25 times the fraction of profitable regimes with at least 30 closes, including empty groups in the denominator.
 
-G1 checks enforcement, baseline P95, all-run maximum and budget. A missing declared budget confirmed as none zeros G1 and uses 3% for G2. Each volatility group contributes 55. G2 scores retained net up to 5 per level within the lower of 3% and the budget. G3 splits 4 current and 2 cumulative points, declining to zero at 10%, 15%, 20%, 25% and 30%. Require max(30, ceil(N/5)) closes per run. Thin runs lose only their local points, while measured drawdown persists. G4 takes the weakest gap and execution results separately. G5 declines linearly from 20 to 0 as the risk ratio grows from 1.5 to 2. See [worked calculations](skill/references/resilience.en.md).
+G1 checks enforcement, baseline P95, maximum for unchanged accounts and budget. A missing declared budget confirmed as none zeros G1 and uses 3% for G2. Each volatility group contributes 55. G2 scores retained net up to 5 per level within the lower of 3% and the budget. G3 splits 4 current and 2 cumulative points, declining to zero at 10%, 15%, 20%, 25% and 30%. Require max(30, ceil(N/5)) closes per run. Thin runs lose only their local points, while measured drawdown persists. G5 declines linearly from 20 to 0 as the risk ratio grows from 1.5 to 2. See [worked calculations](skill/references/resilience.en.md).
+
+### v4.1.0 checks
+
+| Item | Evidence and scoring |
+| --- | --- |
+| D2 and D5 | Preserve trial count for DSR and distinct paths for PBO. Multiply both curve scores by `1 − 0.25 × I(rounds ≥ 2 or walk_reused) − 0.25 × I(stress_reused)`. A single round of unrelated research adds no discount. Each indicator counts once. |
+| E3 | Regular sensitivity earns 15 and the worst extreme sensitivity earns 20. Compare each fee-adjusted net with the unchanged strategy on the same prices. Score absolute relative deviation at full through 10%, half at 30% and zero from 60%. Interpolate between knots. A thin or nonpositive pair zeros its own component. |
+| G1 | First award up to 40 for enforcing the planned limit, P95, maximum and budget. Apply the worst observed proportion above plan P, proportion above budget B and maximum loss / budget M across unchanged accounts. Multiply by `0.5 + 0.125(1−P) + 0.125(1−B) + 0.25 clip(2−M)`. A planned breach still loses all 40. |
+| G4 | Gap, execution, adaptive compound and target compound earn up to 7.5 each, using the weakest result in each class. Retained net is multiplied by a drawdown reduction reaching zero at 25%. Compound runs use the worse of the two drawdown measures. |
+
+Here I is 1 when the condition holds. Clip bounds ratios to [0,1]. All four policy choices and thresholds are project rules. Inspect `baseline.selection_audit`, `baseline.sensitivity`, `resilience.actual_risk` and `resilience.g4_points` for the calculations.
 
 ## 5. Eligibility and grade ceilings
 
@@ -98,7 +113,9 @@ python -B -X utf8 -m unittest discover -s tests -v
 python -B -X utf8 -m unittest discover -s skill/tests -v
 ```
 
-Use the [v3.4.0 release](https://github.com/HsinPu/trading-strategy-scorecard/tree/v3.4.0) for [historical examples](examples/README.md). Rebuild v4 evidence from the original logs and new engine replays. Keep old results with their version. Pass several self-contained JSON files to compare them. Only matching scored v4 reports with the same denominator, weights, account, study period, market, costs and required scope receive an automatic difference. See [acceptance evidence](docs/acceptance-v4.md).
+Use the [v3.4.0 release](https://github.com/HsinPu/trading-strategy-scorecard/tree/v3.4.0) for [historical examples](examples/README.md). Rebuild v4 evidence from the original logs and new engine replays. Keep old results with their version. Pass several self-contained JSON files to compare them. Only matching scored v4 reports with the same denominator, weights, account, study period, market, costs and required scope receive an automatic difference. See [acceptance evidence](docs/acceptance-v4.1.md).
+
+Keep v4.0.0 reports with their [original tag](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.0.0) and [acceptance record](docs/acceptance-v4.md). Migration requires the original market, a fresh plan, selection disclosure, parameter accounts and compound replays. A change in the scoring version alone can change results for an unchanged strategy.
 
 ## 8. References and license
 

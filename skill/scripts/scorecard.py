@@ -14,7 +14,7 @@ def load(path, args):
     m = parse(Path(path).read_text(encoding="utf-8-sig"))
     if isinstance(m, dict) and m.get("version") != VERSION:
         raise ValueError("legacy input: use its original version or collect v4 settings, daily equity, "
-                         "timed trades, regimes, checks, bars, both replay ladders, gap and execution runs")
+                         "timed trades, regimes, checks, bars, both replay ladders, gap, execution, registered parameter and compound runs")
     validate(m)
     for name in TABLES:
         for filename in getattr(args, name, []) or []:
@@ -42,10 +42,14 @@ def display(total):
 
 def render(r):
     s = r["summary"]
-    lines = [f"{r['name'] or 'Scorecard'} v{r['version']}  {r['status']}",
-             f"Official {display(s['overall_score'])}  {s['raw_grade'] or '—'} → {s['quality_grade'] or '—'}",
-             f"Validation {s['validation']}  Confidence {s['confidence']}/100  Execution {s['execution']}",
-             f"Review {s['live_decision']}"]
+    verdict = ("Failed (score withheld)" if r["status"]=="veto" else
+               "Pending evidence" if r["status"]=="incomplete" else
+               "Passed" if s["live_decision"]=="manual_review" else "Failed review gate")
+    lines = [f"Evaluation summary  {r['name'] or 'Scorecard'} v{r['version']}",
+             f"{verdict}  Official {display(s['overall_score'])}  Grade {s['quality_grade'] or '—'}  "
+             f"Review {s['live_decision']}",
+             f"Status {r['status']}  Raw grade {s['raw_grade'] or '—'}  Validation {s['validation']}  "
+             f"Confidence {s['confidence']}/100  Execution {s['execution']}"]
     for k in ("veto","missing","notes","caps"):
         if r[k]:
             lines.append(k+"  "+json.dumps(r[k],ensure_ascii=False))
@@ -58,16 +62,16 @@ def render(r):
                 v = item["points"]
                 lines.append(f"  {code} {item['field']}  {v if v is not None else '—'}/{item['maximum']} "
                              f"{item['state']}  {item['raw']} {item['unit']}")
-    for key in ("reconciliation","stages","daily_path","first_hits","funding_event","first_shortfall_at","simulation"):
+    for key in ("selection_audit","sensitivity","reconciliation","stages","daily_path","first_hits","funding_event","first_shortfall_at","simulation"):
         if key in r["baseline"]:
             lines.append(key+"  "+str(r["baseline"][key]))
     lines.append("Checks  "+str(r["execution"]["items"]))
     lines.append("Margin  "+str(r["execution"]["margins"]))
     g = r["resilience"]
-    lines.append(f"Plan {g['plan_id']}  runs {g['complete']}/{g['required']}  minimum {g['minimum']}")
-    for k in ("coverage","first_crossings","baseline_risk","current_multiple","range_limit"):
+    lines.append(f"Plan {g['plan_id']}  runs {g['total_complete']}/{g['total_required']}  minimum {g['minimum']}")
+    for k in ("actual_risk","g4_points","coverage","first_crossings","baseline_risk","current_multiple","range_limit"):
         lines.append(k+"  "+str(g[k]))
-    for run in g["runs"]:
+    for run in g["runs"] + g["challenges"]:
         lines.append(run["run_id"]+"  "+str({k:v for k,v in run.items() if k not in ("plan_id","market_id")}))
     return "\n".join(lines)
 
