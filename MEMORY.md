@@ -1,6 +1,7 @@
 # Maintenance notes
 
 - For user-facing reports, lead with the review verdict and both score scales. A scored result may still fail a check. Only `manual_review` passes the review gate. Keep evidence confidence separate from points and distinguish vetoes from missing inputs.
+- The v4.1.0 example completes 19 replays. The two-bar compound runs each have 26 closes against a 30-trade minimum. They earn zero in G4 and still supply realized losses to G1. Check both effects together when refreshing the [acceptance record](docs/acceptance-v4.1.md).
 - v4.1.0 keeps 33 items. Preserve the regular and extreme E3 components separately. Compute G1 from the worst realized rates over unchanged accounts and G4 from four category minima. The D2/D5 feedback discount changes points only. Keep DSR and PBO unchanged. Do not reuse v4.0.0 identifiers or rescale old scores.
 - v4.0.0 binds full-account replays to a manifest. The adaptive and target groups are both mandatory. Keep each G2/G3 pair together. A thin run contributes zero locally but its observed drawdown persists. Keep the full precision until display. A projected F1 failure and actual shortfall lead to different outcomes.
 - Compare the CLI JSON with Python data, including nested dictionary keys. JSON object keys must be strings. Normalize timestamp offsets before grouping sessions and deduplicating trades.
