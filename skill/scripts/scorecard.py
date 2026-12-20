@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from analytics import equity_metrics, trade_metrics, selection, stress, walk, scenario_rows
+from analytics import equity_metrics, trade_metrics, selection, stress, walk, scenario_rows, target_rows
 from model import VERSION, LAYER_MAX, POINTS, PROFILES, score, validate
 
 
@@ -29,10 +29,17 @@ def evaluate(path, args):
         if not isinstance(plan, dict):
             raise ValueError("volatility plan must be an object")
         m["risk_control"] = dict(m.get("risk_control") or {}, volatility_plan=plan)
+    if args.target_plan:
+        points = json.loads(Path(args.target_plan).read_text(encoding="utf-8-sig"),
+                            object_pairs_hook=strict_object)
+        m["risk_control"] = dict(m.get("risk_control") or {}, target_plan=points,
+                                 target_runs=target_rows(args.target_runs))
     if args.scenarios:
         m["risk_control"] = dict(m.get("risk_control") or {}, scenarios=scenario_rows(args.scenarios))
     audit["risk_sources"] = dict(distribution="trades" if args.trades else "settings",
                                  scenarios="csv" if args.scenarios else "settings")
+    if (m.get("risk_control") or {}).get("target_plan") is not None:
+        audit["risk_sources"]["target_runs"] = "csv" if args.target_runs else "settings"
     if args.equity:
         if args.benchmark_pp is None:
             raise ValueError("specify --benchmark-pp for equity mode")
@@ -122,6 +129,20 @@ def render(r):
             if k.startswith(layer):
                 lines.append(f"  {k} {r['labels'][k]}  {v:.1f}/{POINTS[k]}")
     g = r["resilience"]
+    target = g["target_stress"]
+    if target:
+        lines.append("目標波幅壓測  點數與壓力等級分開計算，G2 和 G3 各分一半")
+        for item in target["observations"]:
+            label = f"  {item['target_points']:g} 點"
+            if "trades" in item:
+                label += (f"  上漲／下跌 {item['up_moves']}/{item['down_moves']} 波  "
+                          f"成交 {item['trades']} 筆  最大初始風險 {item['max_risk_pct']:.2f}%  "
+                          f"高點／本金回撤 {item['drawdown_pct']:.2f}%／{item['drawdown_capital_pct']:.2f}%")
+            lines.append(label + "  " + ", ".join(item["issues"]))
+        for key in ("g2_pass", "g3_pass", "first_hit_points", "first_capital_hit_points"):
+            lines.append(f"  {key}  {target[key]}")
+    else:
+        lines.append("目標波幅未測  沿用原波動配分")
     schedule = g["volatility_schedule"]
     if schedule["mode"] == "adaptive":
         lines.append("自適應波動壓測  下列 x 代表壓力等級，各場實際倍數不同")
@@ -197,6 +218,8 @@ def main():
     p.add_argument("metrics",nargs="+",help="one JSON file or several versions to compare")
     for flag in ("trades","equity","candidates","folds","stress"):
         p.add_argument("--"+flag,metavar="CSV")
+    p.add_argument("--target-plan", metavar="JSON", help="schedule prepared by target.py")
+    p.add_argument("--target-runs", metavar="CSV", help="paired point-target reruns")
     p.add_argument("--volatility-plan", metavar="JSON", help="schedule prepared by adaptive.py")
     p.add_argument("--scenarios", metavar="CSV", help="external volatility, gap and execution reruns")
     p.add_argument("--benchmark-pp",type=float)
@@ -209,7 +232,9 @@ def main():
         p.error("CSV mode requires --equity")
     if args.volatility_plan and not args.scenarios:
         p.error("--volatility-plan requires --scenarios")
-    if (args.equity or args.scenarios) and len(args.metrics)!=1:
+    if bool(args.target_plan) != bool(args.target_runs):
+        p.error("supply --target-plan and --target-runs together")
+    if (args.equity or args.scenarios or args.target_runs) and len(args.metrics)!=1:
         p.error("evaluate CSV separately before comparison")
     if not 100<=args.runs<=100000 or (args.maintenance is not None and
             (not math.isfinite(args.maintenance) or args.maintenance<=0 or not args.trades)):

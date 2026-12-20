@@ -1,26 +1,32 @@
 # Trading Strategy Scorecard
 
-**v3.3.0** · English · [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Agent instructions](skill/SKILL.md)
+**v3.4.0** · English · [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Skill instructions](skill/SKILL.md)
 
-How much capital would a strategy need if volatility surged after a quiet market? This tool combines backtest performance, execution checks and capital stress into a **100-point score**. The report also shows grade limits, evidence coverage and checks that still need attention.
+If prices rose 20,000 points and then fell 20,000, would the strategy still trade? Could the account fund its positions? **Point-target stress in v3.4.0** lets you choose the size of a move, verify both directions at bar closes and inspect trades, drawdowns and funding. A move can span several sessions or days. These scenarios give no forecast of timing, direction or probability.
 
-**Version 3.3.0 adjusts the volatility multiplier before each session.** At stress level 3, a recent range twice its reference produces a 2× multiplier. Half the reference produces 5×. Strategy parameters and scoring weights stay fixed while the replayed prices change. You can still run a fixed-multiplier control.
+The scorecard combines performance, risk, statistical quality, robustness and execution evidence into **100 points**. It reports grade ceilings, evidence coverage and missing checks separately. The local tools prepare schedules, validate inputs and calculate scores. Your backtester reconstructs prices, fills orders and marks equity.
 
-## 1. Read your first two reports
+| Question | Method | Report field |
+| --- | --- | --- |
+| How much extra stress should a quiet or volatile market receive? | Compare the last 5 sessions with the previous 60 in each group | `volatility_schedule` |
+| Could the strategy withstand a move of a given size? | Use a five-session span across groups, replay five targets and verify rises and falls | `target_stress` |
+| Can I reproduce an older result? | Keep the original version, costs and fixed-multiplier runs as a separate control | `mode=fixed` |
 
-Use Python 3.10+ with the standard library. Run the commands below from the repository root. The tools run locally without a brokerage connection or order placement. The default text report is in Traditional Chinese. Add `--json` for structured output with English keys.
+## 1. Run the synthetic examples
+
+Use Python 3.10+ with the standard library. Run these commands from the repository root. Text reports use Traditional Chinese by default. Add `--json` for English field names. The tools have no broker connection and place no orders.
 
 ```sh
-git clone --branch v3.3.0 --depth 1 https://github.com/HsinPu/trading-strategy-scorecard.git
+git clone --branch v3.4.0 --depth 1 https://github.com/HsinPu/trading-strategy-scorecard.git
 cd trading-strategy-scorecard
 python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 ```
 
-The [standard synthetic example](skill/templates/metrics-example.json) uses fixed multipliers. Expect **63.8/100, C+**, evidence coverage of **76.0/100**, execution of 6/10 with 4/7 checks passed, and stress resilience of 13.8/15. The delay check fails. Native reconciliation and paper trading remain unverified. The resulting `summary.live_decision` is `not_ready`.
+The [sample settings](skill/templates/metrics-example.json) include fixed-multiplier results. Look for **63.8/100, C+, evidence coverage 76.0/100**. The `delay` check failed and `native` and `paper` are missing, so `live_decision` is `not_ready`.
 
-### Run the adaptive example
+### Rebuild both schedules
 
-The first command builds `demo-plan.json` from [synthetic session ranges](examples/adaptive-ranges.csv). The second reads the plan and a [matching synthetic result set](examples/adaptive-scenarios.csv). These two CSVs exercise the workflow without any real strategy or account data.
+Create an adaptive plan from the [synthetic session ranges](examples/adaptive-ranges.csv) and score the [adaptive scenarios](examples/adaptive-scenarios.csv). The example includes `--extra 4`. Omitting that level changes the plan identifier.
 
 ```sh
 python -B -X utf8 skill/scripts/adaptive.py examples/adaptive-ranges.csv demo-plan.json --extra 4
@@ -35,13 +41,105 @@ python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.jso
 | First cash drawdown of 30% of starting capital | Extra level 4. The crossing stands even though levels 5 and 10 recover below 30% |
 | Layer G and total | 12.6/15 and **62.6/100, C+**. The decision remains `not_ready` |
 
-The two examples have different scenario outcomes. Their score difference illustrates the rules. To measure the effect of changing the stress method on a strategy, rerun that strategy under both methods.
+Next, use [highs and lows for the same sessions](examples/target-sessions.csv) to build the point-target plan. Add the [target results](examples/target-runs.csv) to the review. Keep the `demo-plan.json` from the previous step.
 
-## 2. How the multiplier adapts to the market
+```sh
+python -B -X utf8 skill/scripts/target.py examples/target-sessions.csv demo-target-plan.json --anchor 500000 --targets 1000 2000 5000 10000 20000
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/adaptive-scenarios.csv --volatility-plan demo-plan.json --target-plan demo-target-plan.json --target-runs examples/target-runs.csv --json
+```
 
-### Align session groups and timestamps
+Expect **63.2/100, C+, layer G 13.2/15**. Of 132 sessions, 5 are warmups and 127 have usable spans. All five targets pass G2. The 5,000, 10,000 and 20,000 point targets pass G3. The decision remains `not_ready`. The financial fields, leverage and trade counts in these examples are hand-written test inputs. You can reproduce the directional counts below. The score difference reflects changes in evidence and weighting and says nothing about an improvement in the strategy.
 
-Export a UTF-8 `ranges.csv` from the **original, unstressed market**. Use one record per session. The `range_points` column holds the session high minus the session low in points, a finite nonnegative value. The example begins with these records.
+### Check the funding veto
+
+The [veto example](examples/target-veto.csv) changes only `capital_shortfall` to `true` at 20,000 points. Reuse both plans.
+
+```sh
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/adaptive-scenarios.csv --volatility-plan demo-plan.json --target-plan demo-target-plan.json --target-runs examples/target-veto.csv --json
+```
+
+Expect exit code `1`, `status=veto` and `capital shortfall: target@20000pt`. This review has no numeric score. Retain the time of the first funding failure, open positions and marked equity from the engine. A score from a smaller test range cannot stand in for this result.
+
+## 2. Replay a 20,000-point rise and fall across sessions
+
+### Choose targets, a starting price and capital
+
+Before looking at results, fix the instrument, point value, tick size, time zone, session boundaries, missing-bar policy, costs, capital, risk budget and strategy version. Specify **five positive, strictly increasing point targets**. The example uses 1,000, 2,000, 5,000, 10,000 and 20,000 points. Choose values suited to the instrument. The largest may exceed 20,000. Start each replay from the original price history.
+
+`--anchor 500000` sets the first synthetic opening price. Set starting capital separately. Changing the price affects notional exposure and can affect percentage signals, fills and margin requirements. To explore different price levels, generate a separate plan, replay and report for each anchor. Keep capital fixed even if a replay runs out of funds.
+
+### Build a plan from the original market
+
+Export one row per completed session using the [session template](skill/templates/target-sessions.csv). Use strictly increasing local ISO timestamps without offsets in one time zone. Keep a night session together across midnight. Prices must satisfy `0 < low ≤ high`. When both schedules are supplied, the start time, session group and `high − low` must agree row by row.
+
+```csv
+start,session,high,low
+2024-01-01T09:00,day,10050,9950
+2024-01-01T18:00,night,10050,9950
+2024-01-02T09:00,day,10050,9950
+```
+
+Use [target.py](skill/scripts/target.py) to write `targets.json`. The file contains the full history, but each factor uses only sessions completed before the current open. The current high and low enter the history after that factor is fixed.
+
+```sh
+python -B -X utf8 skill/scripts/target.py sessions.csv targets.json --anchor 500000 --targets 1000 2000 5000 10000 20000
+```
+
+```text
+W = max(high[i-5:i]) - min(low[i-5:i])
+m = max(1, T / W)    # W > 0
+```
+
+`W` is the **highest high minus the lowest low** across the previous five consecutive sessions. This includes day and night sessions and the gaps between them. `T` is the target for one replay. The first five sessions have status `warmup`. A full window with `W=0` has status `flat`. Both use 1× and contribute no crossings. The tool rejects a plan with no `ready` sessions.
+
+| Previous span W | Target T | Factor m | Interpretation |
+| ---: | ---: | ---: | --- |
+| 100 | 20,000 | 200× | Quiet conditions can generate very large factors |
+| 2,500 | 20,000 | 8× | Scale in proportion to the recent span |
+| 25,000 | 20,000 | 1× | Preserve moves already large enough |
+
+There is no fixed upper bound on the multiplier. Scaling price changes cannot guarantee a crossing. As the trailing span changes, the factor can change at the next open.
+
+### Transform prices and rerun the strategy
+
+1. Match `targets[j]` with `sessions[i].factors[j]` and hold that factor constant for the session. Translate the original first open to `anchor`. For later sessions, use the previous session's close in each price series.
+2. Apply the formula below to every open, high, low and close. `P` is an original price, `C` an original close and `S` a synthetic price. The new session's factor applies to the opening gap too. Carry the unrounded synthetic close internally and round only emitted prices to the tick.
+3. Stop and record the scenario if a price becomes nonpositive or overflows. Do not clip prices, silently change factors or choose a convenient anchor from a future low.
+4. Rerun indicators, orders, fills, slippage, costs, stops, position risk and marked equity with the frozen strategy. Keep the bar and trade logs. Multiplying the original profit by a factor would miss changes in fills, stops and time out of the market.
+
+```text
+S(first) = anchor + (P - original_first_open)
+S(i) = S_close(i-1) + (P - C(i-1)) * m(i)
+```
+
+### Verify each direction at bar closes
+
+Set the pivot at the first `ready` synthetic open. Compare each synthetic bar close with the pivot. At `+T` or higher count one rise. At `−T` or lower count one fall. In either case, reset the pivot to that close. A gap spanning two targets still counts once. Otherwise carry the pivot across sessions and midnight. Clear it when the window becomes unusable and restart at the next usable open.
+
+The worked example uses one bar per session and a one-point tick. Each open equals the previous close. The first five original closes are 10,000 and the initial synthetic price is 500,000. Set the pivot at the open of session 6.
+
+| Session | Original close | W | m | Synthetic close | Change from pivot | Count and next pivot |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 6 | 10,050 | 100 | 200 | 510,000 | +10,000 | Keep 500,000 |
+| 7 | 10,100 | 100 | 200 | 520,000 | +20,000 | One rise, reset to 520,000 |
+| 8 | 10,000 | 150 | 133⅓ | 506,667 | −13,333 | Keep 520,000 |
+| 9 | 9,950 | 150 | 133⅓ | 500,000 | −20,000 | One fall, reset to 500,000 |
+
+All later original closes are 10,000. The complete path has `up_moves=1` and `down_moves=1`. Record the largest displacement in each direction from the pivot then in force as nonnegative `max_up_points` and `max_down_points`. A gap can take these beyond the target. A high-low span alone supplies no crossing evidence. An upward crossing alone leaves the downward test unverified.
+
+### Return results and check identifiers
+
+Use the [target results template](skill/templates/target-runs.csv) with one row per tested target. Choose `target_points` from the plan and use that target plan's `plan_id`. The remaining financial fields cover two drawdowns, net profit after costs, closed trades, maximum initial trade risk, observed funding failure and both leverage measures.
+
+```csv
+target_points,up_moves,down_moves,max_up_points,max_down_points,drawdown_pct,drawdown_capital_pct,net,trades,max_risk_pct,capital_shortfall,entry_leverage,holding_leverage,plan_id
+```
+
+For a completed run with no trades, zero the trading values and keep the observed market moves. Omit untested rows. Each submitted CSV row needs all fields. Supply `--target-plan` with `--target-runs` or embed `target_plan` and `target_runs` in `risk_control`. The scorer rebuilds the plan and checks identifiers and directional consistency. Verify the actual sequence of prices and fills in the engine logs.
+
+## 3. Adaptive multipliers on the same market history
+
+To test different volatility environments, feed [adaptive.py](skill/scripts/adaptive.py) the unmodified high-low range of each session. Sort by time and build a separate history per group. Keep strategy P&L, synthetic prices and full-sample percentiles out of calibration. When testing truncated histories, compare the overlapping sessions and factors. Truncation changes the full `plan_id`.
 
 ```csv
 start,session,range_points
@@ -50,20 +148,16 @@ start,session,range_points
 2024-01-02T09:00,day,100
 ```
 
-- Use local ISO timestamps without offsets for `start`, all on the same market clock. Sort the entire file in strictly increasing order. Give each `session` group a consistent name. Keep a night session together across midnight.
-- A day session uses earlier day sessions. A night session uses earlier night sessions. This keeps differences in session length from driving the comparison. Define boundaries and how to handle missing bars in advance. Check completeness in the source engine.
-- Freeze each factor before adding that session's range to history. The current high and low, trade outcomes, future data and transformed prices do not enter the current factor.
+### Two non-overlapping windows
 
-### Use two disjoint windows
-
-Let t denote the next session within a group and k the requested stress level. Take two medians from the previous **65 completed sessions**. R is the median range of the most recent five, t−5 through t−1. B is the median range of the preceding 60, t−65 through t−6.
+`R` is the median range of the last 5 completed sessions in the same group. `B` is the median of the 60 immediately before those 5. Freeze the factor before adding the current session's range. For stress level `k`, scale only the increment above 1×.
 
 ```text
 s = min(2, max(0.25, B / R))
 m(t, k) = 1 + (k - 1) * s
 ```
 
-Only the additional shock scales with the ratio. A quiet market gets a larger addition. An already volatile market gets a smaller one. **The bounds 0.25 and 2 constrain s**. The actual multiplier m can exceed 2. Here B stays at 100 points.
+With `B=100` points, level 3 produces 5× when `R=50` and 2× when `R=200`. A sudden shock after a quiet period may still receive a large multiplier.
 
 | R in points | B/R | s | m at level 3 | m at level 10 |
 | ---: | ---: | ---: | ---: | ---: |
@@ -73,78 +167,49 @@ Only the additional shock scales with the ratio. A quiet market gets a larger ad
 | 200 | 0.5 | 0.5 | 2 | 5.5 |
 | 500 | 0.2 | 0.25 | 1.5 | 3.25 |
 
-**On the last day of the example**, both groups have 60 earlier ranges of 100 points. The latest five are 200 for day and 50 for night. That gives 2× and 5× at level 3. The final observed ranges of 25 and 400 can affect only later sessions in their respective groups.
-
 | `status` | When it applies | Result |
 | --- | --- | --- |
 | `warmup` | Fewer than 65 earlier sessions in that group | s is 1, so m equals k. Adaptation can begin on session 66 |
 | `zero_range` | Enough history, but R or B is zero | s is 1. The report counts these separately |
 | `adaptive` | Both medians are positive | Apply the formula. If R equals B, m still equals k |
 
-The windows and clamps are project research choices. A sudden spike can still coincide with a large multiplier. In a prolonged high-volatility regime, both medians may converge. Keep a fixed control to examine persistent amplification. The index level alone cannot determine the trading range or whether capital covers margin.
+### From a stress level to fills
 
-## 3. Replay the schedule in your own backtester
-
-### Generate the plan
-
-Freeze the strategy, costs, period, starting capital, risk budget and equity sampling frequency. Run [adaptive.py](skill/scripts/adaptive.py) with a separate output file. The core levels are 1.5, 2, 3, 5 and 10. This command adds level 4 to locate an earlier drawdown crossing.
+The five required levels are 1.5, 2, 3, 5 and 10. This example adds an intermediate level of 4. Map `levels[j]` to each session's `factors[j]`. Replay each level independently using the previous-close formula in section 2. Run gap shocks and execution tests such as delay or slippage separately.
 
 ```sh
 python -B -X utf8 skill/scripts/adaptive.py ranges.csv plan.json --extra 4
 ```
 
-The plan sorts `levels` in ascending order. Pair each `sessions[i].factors[j]` with `levels[j]`. Match every session timestamp, group and original range to the engine. Use `recent`, `reference`, `scale` and `status` to trace the calculation. Regenerate the plan after changing the history or levels.
-
-### Check a price across a session boundary
-
-Start each level from the original market. Document the first synthetic price and the gap convention. From the second session onward, apply the same session multiplier to each open, high, low and close.
-
-```text
-synthetic_price = previous_synthetic_close + (original_price - previous_original_close) * m(t, k)
-```
-
-Suppose the previous original close was 100, the synthetic close was 150 and the new session opens at 103 with a 2× multiplier. The synthetic open should be **156**. The original 3-point gap becomes 6 points. Multiplying 103 directly by 2 produces 206 and introduces a fictitious jump.
-
-1. Carry the unrounded synthetic close. Round emitted OHLC prices to the instrument's tick size. Check price validity and OHLC ordering. Rebuild linked timeframes from the same underlying bars.
-2. Recompute signals, pending orders, fills, costs, positions, stops, funding constraints and marked equity with the frozen strategy. A change in prices can eliminate a trade or create another one. Multiplying historical P&L cannot capture these changes.
-3. Run gap and execution shocks separately, each at 2× or higher. The adaptive factors apply only to volatility runs. If you also shift the starting price level, report the change in notional exposure.
-4. Truncate the original history at several dates. Regenerate and compare the earlier session records and factors. Compare prefixes because the whole-plan identifier changes with file length. Check a constant schedule against the previous engine using identical initial prices, rounding and fill rules.
-
-### Return the scenario rows and plan identifier
-
-The [adaptive template](skill/templates/scenarios-adaptive.csv) adds one column to the fixed format. Each `kind,multiple` pair must be unique.
+Return the [adaptive scenario template](skill/templates/scenarios-adaptive.csv) with a unique row for each `kind,multiple` pair. For `volatility`, put the level `k` in `multiple`. All rows, including `gap` and `execution`, share the **adaptive plan's** `plan_id`. The point-target batch has its own identifier.
 
 ```csv
 kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage,plan_id
 ```
 
-- For `volatility`, `multiple` is the requested level k. For `gap` and `execution`, use the actual shock multiplier for that test. Copy the same `plan_id` to **every** row of the batch, including gap and execution.
-- `--scenarios` replaces the entire JSON scenario list. Supply all observed results together. Omit untested scenarios. Retain zero-trade runs with zero net, drawdown, initial risk and any supplied leverage values.
-- The command below assumes `settings.json` contains complete baseline metrics. You can also embed the plan and tagged rows in `risk_control.volatility_plan` and `risk_control.scenarios`.
-
 ```sh
 python -B -X utf8 skill/scripts/scorecard.py settings.json --scenarios scenarios.csv --volatility-plan plan.json --json
 ```
 
-The scorer rebuilds the plan from its supplied ranges. It rejects changed factors, mismatched identifiers and volatility levels absent from the plan. Matching identifiers establish consistency between files. Retain market data, engine versions, fills and equity histories for independent verification of the reruns.
+Inspect `summary.resilience.volatility_schedule` for warmups by group and the minimum, median and maximum realized factors at each level. At the highest level with trades, `range_limit` is the **minimum factor over all sessions**, including warmups and sessions without positions. Fixed mode uses the highest multiplier with trades. The fallback is 1 if no volatility run traded. The example reaches 19× in one session and covers 5.5× across all sessions. Point targets never extend this bound.
 
-### Interpret the tested range
+With a comparable `risk_control.current_multiple` of 6, the example flags `outside_range` and `revalidation_required`. Extend the levels and replay. An unknown current reading leaves `outside_range=null`. The scorer does not monitor live prices and the tested range cannot guarantee future safety.
 
-Read `mode`, `groups`, `levels` and `range_limit` under `summary.resilience.volatility_schedule`. The minimum, median and maximum factors at each level cover all planned sessions, including warmups and sessions without positions. `active_multiples` lists levels with trades.
+## 4. Import your own evidence
 
-In adaptive mode the common upper bound is the **minimum actual factor across all sessions** at the highest level with trades. The example reaches 19× in one session but has a common bound of 5.5×. Fixed mode uses the highest traded multiplier. The fallback is 1 when no volatility run has trades. A comparable `risk_control.current_multiple` of 6 exceeds the example's bound, so `outside_range` and `revalidation_required` become true. Extend the levels and rerun. Without a current reading, `outside_range` stays `null`. The CLI does not monitor live markets, and the bound gives no guarantee of future safety.
+### Installation and audit
 
-## 4. Install the skill and prepare a real review
+For Codex, copy the entire [skill/](skill/) directory to `.agents/skills/trading-strategy-scorecard/` in your project. For other agents use their skill directory, retain subdirectories and the license, and follow [AGENTS.md](AGENTS.md). From inside `skill/`, drop the `skill/` prefix and use `../examples/` for repository examples.
 
-For Codex, copy the whole [skill/](skill/) directory to `.agents/skills/trading-strategy-scorecard/` in your project. For other agents, use their skill directory and keep the license and subdirectories intact. Repository adapters follow [AGENTS.md](AGENTS.md). The CLI works directly from a checkout. From inside `skill/`, drop the `skill/` prefix from commands and use `../examples/` for root examples.
+Read the [scoring contract](skill/references/scorecard.md) and [layer G guide](skill/references/resilience.en.md). Copy the [blank template](skill/templates/metrics-template.json) to `settings.json`. Use `null` for unknowns, `false` for verified failures and `true` for verified passes. Keep synthetic audit values out of real studies.
 
-The [scoring contract](skill/references/scorecard.md) defines fields and scoring curves. The [layer G guide](skill/references/resilience.en.md) covers reruns and capital constraints. Create `settings.json` from the [blank template](skill/templates/metrics-template.json). Enter `null` for unknowns, `false` for failed checks and `true` only for verified passes.
+- Confirm `costs_included`, `lookahead_checked`, `has_oos`, `rules_clear`, `params_frozen` and `known_bias`. Choose `next_open`, `next_bar_open`, `next_close` or `mixed_next_bar` for `fill_rule`. Document mixed fills in `fill_details`.
+- Use `historical` for walk-forward results used in selection, `untouched` for a reserved sample excluded from selection and `forward` for new data after freezing. Use one currency. Write 2% as 2 in percentage fields and 0.02 in probability fields.
+- For manual DSR, supply the trial count `trials_k` and an equally long `trial_sharpes_daily` array. Repeated trials count toward the search. PBO removes duplicate return paths separately.
 
-- Confirm `costs_included`, `lookahead_checked`, `has_oos`, `rules_clear`, `params_frozen` and `known_bias`. For `fill_rule` choose `next_open`, `next_bar_open`, `next_close` or `mixed_next_bar`. Document mixed fills in `fill_details`.
-- Use `historical` for walk-forward results used in selection, `untouched` for a reserved sample excluded from selection and `forward` for new data after freezing the strategy. Use one currency throughout. Enter 2% as 2 in percentage fields and 0.02 in probability fields.
-- For manually supplied DSR, provide the trial count `trials_k` and a matching `trial_sharpes_daily` array. Repeated trials still count toward the search. The PBO calculation removes duplicate return paths separately.
+### Files and reconciliation
 
-### Raw inputs and reconciliation
+Use `YYYY-MM-DD` dates. Supply files as available. Calculated values replace matching settings. For a point-target review, also supply the files from section 2.
 
 | File | UTF-8 columns | What to check |
 | --- | --- | --- |
@@ -155,20 +220,20 @@ The [scoring contract](skill/references/scorecard.md) defines fields and scoring
 | `stress.csv` | `kind,variant,net,pf` | Parameter perturbations and 1.5× and 2× cost reruns with net cash profit and profit factor |
 | `scenarios.csv` | Eleven adaptive columns or the [fixed template](skill/templates/scenarios-template.csv) | One row per rerun. Supply `plan.json` for an adaptive batch |
 
-Use `YYYY-MM-DD` dates. The first command illustrates a full review with an assumed zero annual benchmark. Calculated CSV values replace corresponding settings. The second compares two metrics files. Only scored cases with matching profiles receive a difference from the first. Match periods, capital, costs, scoring version and stress method.
+The first command shows a full review with a zero annual benchmark. Substitute your confirmed benchmark. The second compares metrics files and reports differences from the first only for scored cases with matching profiles. Match versions, periods, capital, costs, scenario coverage and targets when comparing results.
 
 ```sh
-python -B -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --candidates candidates.csv --folds folds.csv --stress stress.csv --scenarios scenarios.csv --volatility-plan plan.json --json
+python -B -X utf8 skill/scripts/scorecard.py settings.json --equity equity.csv --benchmark-pp 0 --trades trades.csv --candidates candidates.csv --folds folds.csv --stress stress.csv --scenarios scenarios.csv --volatility-plan plan.json --target-plan targets.json --target-runs target-runs.csv --json
 python -B -X utf8 skill/scripts/scorecard.py baseline.json candidate.json --json
 ```
 
-[analytics.py](skill/scripts/analytics.py) computes rolling 3, 6, 12 and 24 month returns, profit concentration, Deflated Sharpe Ratio (DSR), probability of backtest overfitting (PBO), walk-forward efficiency (WFE) and resampling with blocks of 1, 5 and 10 trades. Defaults are `--runs 10000 --seed 161`. With trade data, `--maintenance` accepts a positive cash amount below starting capital as a fixed resampling threshold.
+[analytics.py](skill/scripts/analytics.py) calculates rolling 3, 6, 12 and 24 month returns, profit concentration, Deflated Sharpe Ratio (DSR), probability of backtest overfitting (PBO), walk-forward efficiency (WFE) and resampling in blocks of 1, 5 and 10 trades. Defaults are `--runs 10000 --seed 161`. With trade data, `--maintenance` accepts a positive cash amount below starting capital as a fixed resampling threshold.
 
-[scorecard.py](skill/scripts/scorecard.py) combines the evidence. Read `diagnostics.unreconciled_pnl` before `summary`. Keep the entire report because `metrics` alone omits reconciliation evidence. For intraday marking, use the same frequency across the baseline and scenarios. Recalculate maximum drawdown, underwater duration, Calmar and cash drawdown relative to starting capital together.
+[scorecard.py](skill/scripts/scorecard.py) combines the inputs. Check `diagnostics.unreconciled_pnl` and `diagnostics.risk_sources` before reading `summary`. Retain the entire report because `metrics` alone loses reconciliation evidence. For intraday marked equity, use matching frequencies across baseline and scenarios. Recalculate maximum drawdown, underwater duration, Calmar and opening-capital drawdown together.
 
-## 5. Seven scoring layers and capital constraints
+## 5. How scoring works
 
-The [scoring model](skill/scripts/model.py) combines layers A through G using the [scoring curves](skill/scripts/anchors.py). Execution is already included in the total. Coverage is reported separately.
+The [model](skill/scripts/model.py) sums seven layers using the [scoring curves](skill/scripts/anchors.py). The total includes F. Evidence coverage is separate.
 
 | Layer | Max | Components in scoring order |
 | --- | ---: | --- |
@@ -180,9 +245,38 @@ The [scoring model](skill/scripts/model.py) combines layers A through G using th
 | F · Execution | 10 | Seven profile-specific checks weighted 2, 2, 2, 1, 1, 1, 1 |
 | G · Capital risk and stress | 15 | Initial risk 4, volatility 3, reverse stress 3, gaps and execution 3, risk drift 2 |
 
-### How layer F tests execution
+### Two sets of tests in layer G
 
-Choose a `profile` and supply its keys in `execution`. The table shows the first five checks. All profiles end with F6 `native` for platform reconciliation and F7 `paper` for paper trading.
+The [risk calculation](skill/scripts/resilience.py) keeps a maximum of 15 points. Without target evidence, `target_stress=null`. G2 and G3 each award 0.6 per checkpoint over five levels. With targets, each component allocates 1.5 points to the original levels and 1.5 to point targets, worth 0.3 per checkpoint. Evaluate the two sequences independently.
+
+| Checkpoint | 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original volatility level | 1.5 | 2 | 3 | 5 | 10 |
+| Example target in points | 1,000 | 2,000 | 5,000 | 10,000 | 20,000 |
+| G3 requires both drawdowns strictly below | 10% | 20% | 30% | 30% | 30% |
+
+- **G1 initial risk, 4 points.** Supply a predeclared budget, baseline P95 and maximum initial risk. Award one point each for a verified limit, P95 ≤2%, maximum across baseline and all runs ≤3%, and budget ≤3%. A budget breach zeros G1. Include round-trip costs in initial risk and divide by starting capital.
+- **G2 volatility adaptation, 3 points.** Each run needs positive net profit, at least 20% of baseline trades and maximum initial trade risk within the lower of 3% and the declared budget. A missing budget leaves the 3% check active and the declaration unverified. Target runs also require a crossing in each direction.
+- **G3 reverse stress, 3 points.** Check both drawdowns from the baseline through each checkpoint. Equality counts as a hit, including at extra levels. Missing required runs, insufficient trades or a missing direction in a target run block that checkpoint and later ones. G3 is independent of G2. A 22% drawdown blocks the 10% and 20% checks while leaving later 30% checks possible.
+- **G4 gaps and execution, 3 points.** Each category earns 1.5. Each needs at least one test at 2× or above. Every run in the category must stay profitable after costs, retain at least 20% of baseline trades and have peak drawdown ≤25%.
+- **G5 risk drift, 2 points.** Divide median initial risk in the last third of trades by the median in the first third. A ratio ≤1.5 earns 2 points, above 1.5 through 2 earns 1, and above 2 or unknown earns zero.
+
+In the synthetic batch both sets pass all five G2 checks for 3 points. The original set hits 30% of opening capital at extra level 4, so only level 3 passes G3. The target set passes the final three checkpoints. Together these contribute `(1 + 3) × 0.3 = 1.2` points. G1, G4 and G5 supply another 9, bringing G to 13.2/15.
+
+### Locate the first drawdown crossings
+
+Let C be starting capital, E marked equity and H its running high starting at C. For 100 → 80 → 200 → 170, `max(100 × (H−E)/H)` reaches 20% on the first fall. The maximum of `100 × (H−E)/C` reaches 30% on the second. Calculate the two maxima independently.
+
+| Location under `summary.resilience` | Peak drawdown | Opening-capital drawdown | Already hit at baseline |
+| --- | --- | --- | --- |
+| Original levels | `first_hit_multiple` | `first_capital_hit_multiple` | 1 |
+| `target_stress` | `first_hit_points` | `first_capital_hit_points` | 0 |
+
+Inspect 10%, 20% and 30% separately. A `null` means no hit was observed in the tested range. Check `missing`, `inactive`, `low_participation`, `missing_capital_multiples` and target `observations[].issues` alongside it. For both target measures the demo reaches 10% and 20% at baseline and has no observed 30% crossing.
+
+### Execution and margin in layer F
+
+Use the first five keys for your `profile` under `execution`. Every profile ends with F6 `native` for platform reconciliation and F7 `paper` for paper trading.
 
 | Profile | F1 | F2 | F3 | F4 | F5 |
 | --- | --- | --- | --- | --- | --- |
@@ -194,7 +288,7 @@ Choose a `profile` and supply its keys in `execution`. The table shows the first
 | `intraday` | `margin` | `session_close` | `delay` | `liquidity` | `data_gap` |
 | `portfolio` | `shared_capital` | `joint_drawdown` | `delay` | `correlation` | `data_gap` |
 
-The [margin screen](skill/scripts/margin.py) is required for `txf`, `intraday` and `crypto_perp`. This fragment of `risk_control` comes from the synthetic example. Rates are illustrative. Supply paired `entry_leverage` and `holding_leverage` for every volatility scenario as well.
+The [margin screen](skill/scripts/margin.py) is required for `txf`, `intraday` and `crypto_perp`. The rates in this synthetic `risk_control` fragment are illustrative. Record entry and holding leverage for the baseline, volatility runs and point targets.
 
 ```json
 {
@@ -207,37 +301,15 @@ The [margin screen](skill/scripts/margin.py) is required for `txf`, `intraday` a
 }
 ```
 
-Multiply the peak pre-entry ratio of notional exposure to equity by the initial rate. Use peak marked leverage while holding for the maintenance rate. Either projected requirement above 100% of equity zeros F1 and caps the grade at C. Compare `declared_capital_check` with `effective_capital_check` in `summary.resilience.margin_stress`. Passing the screen still requires underlying F1 evidence. An engine-confirmed shortfall calls for `capital_shortfall=true` and vetoes scoring. Simulate rejected orders, margin calls, liquidations and replacement fills in the engine separately.
+Multiply peak notional exposure relative to pre-entry equity by the initial margin rate. Multiply peak marked leverage while holding by the maintenance rate. Either projection above 100% of equity zeros F1 and caps the grade at C. Compare `declared_capital_check` and `effective_capital_check` in `margin_stress`. Passing the screen still requires underlying evidence. Simulate rejected orders, calls, liquidation and replacement fills in the engine. A confirmed shortfall requires `capital_shortfall=true` and vetoes scoring.
 
-### How layer G awards points
+## 6. Interpret the grade and execution decision
 
-[Capital risk and reverse stress](skill/scripts/resilience.py) use **stress levels** for checkpoints and report actual factors separately. The rules below apply to both adaptive and fixed runs.
-
-| Level | 1.5 | 2 | 3 | 5 | 10 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| G2 points at this level | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
-| G3 both drawdowns must remain below this threshold through the level | 10% | 20% | 30% | 30% | 30% |
-| G3 points at this level | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
-
-- **G1 initial risk** requires a predeclared budget, baseline P95 and maximum initial risk. A budget breach zeros G1. Award one point each for a verified limit, P95 ≤2%, overall maximum initial risk ≤3% and budget ≤3%.
-- **G2 volatility** checks each core run for positive net, at least 20% of baseline trades and maximum initial risk within the smaller of 3% of starting capital and the declared budget. Without a budget, the 3% check still runs and the missing declaration stays visible.
-- **G3 reverse stress** starts at baseline. Every active volatility observation through the checkpoint must remain below its threshold. Equality counts as a hit, including at extra levels. Missing cash drawdown or fewer than 20% of baseline trades at a required level blocks the affected credit.
-- **G4 gaps and execution** awards 1.5 points per category. Each needs at least one test at 2× or above. All runs in that category need positive net, at least 20% of baseline trades and peak drawdown ≤25%.
-- **G5 risk drift** compares median initial risk in the last third of trades with the first third. A ratio ≤1.5 earns 2 points, above 1.5 through 2 earns 1, and above 2 or unknown earns zero.
-
-### Read the first crossings
-
-Let C be opening capital, E current equity and H the running equity high starting at C. For 100 → 80 → 200 → 170, `max(100 × (H−E)/H)` reaches 20% on the first decline. The value of `max(100 × (H−E)/C)` reaches 30% on the second. Compute these maxima independently.
-
-`summary.resilience.first_hit_multiple` records crossings relative to peak equity. `first_capital_hit_multiple` records crossings relative to opening capital. A value of 1 means the baseline already reached the threshold. A `null` means no crossing was observed at the tested points. Check `missing`, `inactive`, `low_participation` and `missing_capital_multiples` alongside it.
-
-## 6. Interpret the score, grade and readiness decision
+The total determines `raw_grade`. The strictest ceiling sets `quality_grade` without changing the numeric total. Use the larger of peak and opening-capital drawdowns for scenario ceilings, including point targets.
 
 | Raw grade | A+ | A | B+ | B | C+ | C | D |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Minimum score | 93 | 85 | 78 | 70 | 62 | 55 | 0 |
-
-The numeric total determines `raw_grade`. The strictest applicable ceiling determines `quality_grade` without changing the total. Peak initial risk spans baseline and all scenarios. Each volatility observation uses the larger of its two drawdown measures.
 
 | Ceiling | Conditions that can trigger it |
 | --- | --- |
@@ -246,9 +318,9 @@ The numeric total determines `raw_grade`. The strictest applicable ceiling deter
 | C | Failed capital check, projected margin above equity, simulated ruin rate ≥5%, initial risk >10% or volatility drawdown >40% |
 | D | Initial risk >20% or volatility drawdown >60% |
 
-**Confidence measures coverage.** Statistics and robustness contribute 30 points, 19 items in G contribute 10, execution contributes 20, freezing parameters contributes 10, sample size contributes 10 and validation type contributes up to 20. Observed failures also count as evidence. Coverage cannot predict the probability of future profits.
+**Evidence coverage** appears separately as `confidence`. Statistics and robustness contribute 30 points, G contributes 10 (19 items, or 24 with targets), execution 20, frozen parameters 10, sample size 10 and validation type up to 20. Observed failures count as evidence. Coverage cannot predict the probability of profit.
 
-A confirmed funding shortfall or a scenario peak drawdown of 100% triggers an immediate **scoring veto**. Other vetoes include omitted costs, a failed look-ahead check, no out-of-sample validation, unclear rules, known bias, same-close fills, `validation=none`, less than one year, fewer than 30 trades, nonpositive net expectancy, profit factor below 1.1 or baseline drawdown above 50%.
+**Vetoes** include any confirmed funding shortfall, scenario peak drawdown reaching 100%, omitted costs, a failed look-ahead check, no out-of-sample validation, unclear rules, known bias, same-close fills, `validation=none`, less than a year, fewer than 30 trades, nonpositive net expectancy, profit factor below 1.1 or baseline maximum drawdown above 50%.
 
 | Exit | Status | Meaning |
 | --- | --- | --- |
@@ -256,20 +328,20 @@ A confirmed funding shortfall or a scenario peak drawdown of 100% triggers an im
 | 1 | `incomplete` or `veto` | No numeric result. Inspect `missing` or `veto`. |
 | 2 | `invalid` | Correct types, duplicate keys, units or contradictory evidence. JSON errors go to stderr. |
 
-- `not_ready` indicates a veto or a failed execution check. Address the failure before retesting.
+Report the score and maximum, raw and capped grades, coverage, G, and passed, failed and missing execution checks from `summary`. Explain `live_decision` using `caps`, `weakest` and `notes`.
+
+- `not_ready` indicates a veto or failed execution check.
 - `insufficient_evidence` calls for more evidence, resolution of warnings or grade limits, or forward validation.
 - `manual_review` requires forward evidence, complete execution checks and no unresolved issues. It allows human review. The tool never approves live trading.
 
-## 7. Migrate fixed results and verify your installation
+## 7. Reproduce fixed runs and test your installation
 
-When original market data is unavailable, retain fixed evidence and mark adaptive reruns as unverified. **Never attach an identifier to old results to represent a new replay.** Fixed imports omit `plan_id` and `--volatility-plan` and report `mode=fixed`. Here is the fixed 10× record from the standard example.
+Fixed inputs omit `plan_id` and `--volatility-plan`. Here is the original 10× example row. If the original history is unavailable, retain the older report and mark adaptive and target stress as unverified. Never attach a new identifier to an old result to represent a replay.
 
 ```csv
 kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage
 volatility,10,28,900,35,2,false,29,12,13.2
 ```
-
-Coming from 3.1 or earlier, add levels 5 and 10, then supply the required leverage, margin and drawdown fields for baseline and each volatility scenario. Seven- and eight-column CSVs still load, with missing evidence affecting credit. Keep the original version for historical reproduction. Use the following controls to check fixed imports.
 
 ```sh
 python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --scenarios examples/volatility-stress.csv --json
@@ -282,18 +354,16 @@ python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.jso
 | [Risk breach at 2×](examples/volatility-stress.csv) | 6 | 7.4 | 57.4/100 · C | Initial risk reaches 2.1% against a 2% budget. Capital drawdown reaches 30%. |
 | [Margin pressure at 10×](examples/margin-stress.csv) | 4 | 13.8 | 61.8/100 · C | Entry leverage reaches 22×. At the illustrative 5% rate, initial margin consumes 110% of equity. |
 
-Both controls have positive net returns. In the second row a budget breach costs 4 points in G1 and 0.6 in G2. The cash drawdown threshold costs another 1.8 in G3. The third row loses 2 in F1. All three retain 76.0/100 coverage.
+Run the [repository tests](tests/) and [skill tests](skill/tests/) below. To [report an issue](https://github.com/HsinPu/trading-strategy-scorecard/issues), include the Python version, command and minimal synthetic inputs. Remove account information.
 
 ```sh
 python -B -X utf8 -m unittest discover -s tests -v
 python -B -X utf8 -m unittest discover -s skill/tests -v
 ```
 
-The [repository tests](tests/) check bilingual commands, examples, scoring tables and references. The [skill tests](skill/tests/) cover isolated histories, factor bounds, identifiers, compatibility and margin boundaries. To [report an issue](https://github.com/HsinPu/trading-strategy-scorecard/issues), include the Python version, command and minimal synthetic inputs. Keep account data private.
+## 8. References and license
 
-## 8. References and licensing
-
-The 16 publications below and the [source index](docs/README.md) provide background on performance measures, statistical methods and backtest interpretation. The session formula, 5/60 windows, clamps, scoring weights, grade limits and example rates are project choices without cross-market calibration.
+These 16 publications and the [source index](docs/README.md) cover performance measurement, statistical methods and backtest interpretation. The five-session span, 5/60 windows, point targets, multiplier rules, weights, grade ceilings and example rates are project choices without cross-market calibration.
 
 | Publication | Topic | Local archive |
 | --- | --- | --- |

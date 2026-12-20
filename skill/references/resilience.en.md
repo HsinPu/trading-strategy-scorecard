@@ -1,4 +1,4 @@
-# Layer G · Risk limits and reverse stress testing · v3.3.0
+# Layer G · Risk limits and reverse stress testing · v3.4.0
 
 [繁體中文](resilience.md) · [Scoring contract](scorecard.md) · [Policy](../scripts/resilience.py) · [Blank settings](../templates/metrics-template.json) · [Blank scenario CSV](../templates/scenarios-template.csv)
 
@@ -29,7 +29,34 @@ python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv -
 4. Review `diagnostics.unreconciled_pnl`, `diagnostics.risk_sources`, `metrics.risk_control`, the source ledger and the drawdown sampling convention. Use the same marking frequency for baseline and stress. Daily equity misses intraday excursions. Keep the full reconciled report because metrics alone omit reconciliation evidence.
 5. Read `scores.G1` through `G5`, `caps`, `notes`, `summary.resilience` and `summary.live_decision`. The CLI never approves trading.
 
-## Adaptive volatility in v3.3.0
+## Point targets in v3.4.0
+
+Test whether the frozen strategy survives an upward or downward move of T points across any number of sessions. This is a conditional stress test. It supplies no probability or forecast date. Choose five increasing positive targets in the instrument's price units and an opening price before inspecting results. The numbers below illustrate a high index level. There is no universal ceiling on the target or the multiplier.
+
+### Build the schedule and replay it
+
+1. Export [completed session highs and lows](../templates/target-sessions.csv) from the original market. Use the same clock, sessions and missing-bar policy as the adaptive batch. When both plans are present the scorer compares timestamps, group names and ranges row by row.
+2. Run the first command from the skill directory. Use the plan in the source engine. Run the second command after exporting the [target results](../templates/target-runs.csv). Add raw equity, trades, trials, walk-forward folds and parameter tests when available.
+
+```sh
+python -B -X utf8 scripts/target.py sessions.csv targets.json --anchor 500000 --targets 1000 2000 5000 10000 20000
+python -B -X utf8 scripts/scorecard.py settings.json --scenarios scenarios.csv --volatility-plan plan.json --target-plan targets.json --target-runs target-runs.csv --json
+```
+
+3. Before each session, W is the highest high minus the lowest low over the previous five completed sessions in chronological order, including day, night and intervening gaps. This window differs from the separate 5/60 adaptive histories. Set `m = max(1, T / W)`. A 100-point range and a 20,000-point target give 200×. Preserve the original move if W exceeds T. Use 1× for the first five sessions and zero-range windows, flagged as `warmup` or `flat`. Exclude these from hit counts. Reject a history without a usable window.
+4. Pair `targets[j]` and `sessions[i].factors[j]`. Set the first synthetic open to `anchor`. Add the scaled difference between each original OHLC price and the previous original close to the unrounded previous synthetic close, including opening gaps. Round to tick only for emitted prices. Stop on nonpositive prices or overflow. Report alternative anchors separately with their effect on notional exposure and trades.
+5. Replay the entire strategy for each target. Start at the first eligible open. Compare each successive close with this pivot. At a displacement of at least T in either direction, increment `up_moves` or `down_moves` and reset the pivot to that close. Carry across session boundaries. Count a single gap once, regardless of overshoot. Reset after unusable ranges. Report maximum positive and negative displacement magnitudes as `max_up_points` and `max_down_points`. A high-low range alone cannot prove both directions.
+6. Return one row per `target_points` with the target `plan_id`. Supply net profit, initial risk, both drawdowns, shortfall and both leverage fields under the usual scenario conventions. Zero-trade paths still report market moves. Omit untested rows. Alternatively embed `target_plan` and `target_runs` in `risk_control`. The scorer checks schedules and identifiers. Verify fills, equity and actual hit times in engine records.
+
+### Scoring point targets
+
+G2 and G3 each allocate 1.5 points to the original grid and 1.5 to the target grid. Five checkpoints per grid earn 0.3 each. For G2 require both directions, positive net, at least 20% of baseline trades and peak initial risk within 3% and any lower budget. G3 checks the two grids separately against strict limits of 10%, 20%, 30%, 30%, 30% for both drawdown series, starting at baseline. A missing earlier target, inadequate trade count or a missing direction blocks subsequent target G3 credit. G3 does not require positive profit or G2 credit.
+
+Include target evidence in G1, grade limits, F1 and funding vetoes. An observed funding failure or peak drawdown reaching 100% vetoes scoring. Projected margin above equity fails F1 separately. Without either target input, legacy weights apply for historical comparisons. Coverage in G increases from 19 to 24 items when targets are enabled. Observed failures count as evidence.
+
+Inspect `summary.resilience.target_stress` for factors, hit counts, issues and credit. In `first_hit_points` and `first_capital_hit_points`, zero means a baseline crossing and `null` means none observed. Target points cannot extend `volatility_schedule.range_limit`. For vetoes inspect `veto` and the original funding event, fills and marked equity.
+
+## Adaptive volatility
 
 Use unmodified market data for new studies. Freeze session groups, the clock, missing-data treatment and the data split before running the study. Keep day and night histories separate. One overnight session counts once. The range is the session high minus its low in points. Keep the original observations. Exclude strategy results and full-period statistics from the multiplier calculation.
 
@@ -103,7 +130,7 @@ The F1 margin screen applies to `txf`, `intraday` and `crypto_perp`. For other p
 - Multiply each peak ratio by its matching rate. Above 100% on either measure in the baseline or any volatility run fails the capital check, zeros F1, caps the grade at C and marks the run not ready. Equality passes this boundary. See `summary.resilience.margin_stress`. Missing required observations withhold F1. Observed failures take priority. The screen cannot supply missing execution evidence.
 - This is a funding sensitivity check on simulated fills. Use the engine to model refused orders, margin calls, liquidation and subsequent trades. Report actual shortfalls with `capital_shortfall=true`. Those still veto scoring.
 
-## Volatility tests in v3.3.0
+## Volatility tests in v3.4.0
 
 G2 applies the existing 3% research ceiling to each core scenario independently. Use the lower declared budget if supplied. Equality passes. No budget still means missing evidence. Extra multiples generate warnings for breaches and appear in `volatility_over_limit`.
 
@@ -116,12 +143,12 @@ A threshold hit in either series or missing capital drawdown on an active observ
 | Item | Points | Rule |
 | --- | ---: | --- |
 | G1 | 4 | Requires budget, baseline P95 and maximum, and no breach across baseline and scenarios. One each for a verified limit, P95 ≤2%, overall peak risk ≤3% and budget ≤3%. |
-| G2 | 3 | 0.6 per core volatility run (1.5x, 2x, 3x, 5x, 10x) with positive net, at least 20% of baseline trades and peak initial risk within the lower of 3% and any declared budget. |
-| G3 | 3 | 0.6 each for both drawdown measures strictly below 10% through 1.5x, 20% through 2x and 30% through each of 3x, 5x and 10x. Include baseline and all earlier active observations. All core runs through that point must exist and retain at least 20% of baseline trades. |
+| G2 | 3 | 0.6 per core volatility run (0.3 with a target grid) (1.5x, 2x, 3x, 5x, 10x) with positive net, at least 20% of baseline trades and peak initial risk within the lower of 3% and any declared budget. |
+| G3 | 3 | 0.6 each (0.3 with a target grid) for both drawdown measures strictly below 10% through 1.5x, 20% through 2x and 30% through each of 3x, 5x and 10x. Include baseline and all earlier active observations. All core runs through that point must exist and retain at least 20% of baseline trades. |
 | G4 | 3 | 1.5 each for gap and execution. Each kind needs a run ≥2x and every run of that kind must have positive net, at least 20% of baseline trades and drawdown ≤25%. |
 | G5 | 2 | Recent divided by early median risk. Award 2 at ≤1.5, 1 above 1.5 through 2 and 0 above 2 or if missing. |
 
-Extra observations can expose earlier breaches. The six risk fields, five core multiples, gap and execution at ≥2x and six capital drawdowns including baseline give 19 coverage checks worth ten points. Completed failures count. Margin evidence belongs to F1.
+Extra observations can expose earlier breaches. Without point targets, the six risk fields, five core multiples, gap and execution at ≥2x and six capital drawdowns including baseline give 19 coverage checks worth ten points. Completed failures count. Margin evidence belongs to F1.
 
 ## Limits and interpretation
 
@@ -135,7 +162,7 @@ Extra observations can expose earlier breaches. The six risk fields, five core m
 
 Apply the strictest cap across all layers. Zero trades, fewer than 20% of baseline trades, nonpositive active net, volatility drawdown >30%, gap or execution drawdown >25% and drift >2 trigger warnings. G warnings, missing items or caps require revalidation. With no current reading, outside_range is null.
 
-With baseline drawdown 7%, consider 8%, 15%, 25%, 31%, 27%, 28% at 1.5x, 2x, 3x, 4x, 5x and 10x for both series. The 4x crossing blocks the last two G3 credits despite the recovery. With sufficient trading G3 earns 1.8/3.
+Without point targets and with baseline drawdown 7%, consider 8%, 15%, 25%, 31%, 27%, 28% at 1.5x, 2x, 3x, 4x, 5x and 10x for both series. The 4x crossing blocks the last two G3 credits despite the recovery. With sufficient trading G3 earns 1.8/3.
 
 `first_hit_multiple` uses observed points only. A 1 means the baseline already breached. A null means no crossing was seen among active observations. Check `active_multiples`, `inactive`, `low_participation` and `missing`. If the current multiple rises to 6x while `range_limit` is 5x, extend the grid with frozen rules. No interpolation or extrapolation establishes a safe range.
 

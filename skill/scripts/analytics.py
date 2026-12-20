@@ -283,3 +283,20 @@ def scenario_rows(path):
             raise ValueError("capital_shortfall expects true or false")
         row["capital_shortfall"] = row["capital_shortfall"] == "true"
     return data
+
+
+def target_rows(path):
+    from target import RECORD
+    data = rows(path, RECORD)
+    for row in data:
+        for key in RECORD:
+            if key in ("plan_id", "capital_shortfall"):
+                continue
+            if key in ("trades", "up_moves", "down_moves"):
+                row[key] = int(row[key])
+            else:
+                row[key] = number(row[key])
+        if row["capital_shortfall"] not in ("true", "false"):
+            raise ValueError("capital_shortfall expects true or false")
+        row["capital_shortfall"] = row["capital_shortfall"] == "true"
+    return data

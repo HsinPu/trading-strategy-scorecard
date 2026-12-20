@@ -1,4 +1,5 @@
 """v3 risks and score gates. Only synthetic fixtures."""
+import csv
 import re
 import datetime as dt
 import json
@@ -37,7 +38,7 @@ class RiskTests(unittest.TestCase):
         return json.loads(p.stderr if code == 2 else p.stdout)
 
     def test_release(self):
-        self.assertEqual(VERSION, "3.3.0")
+        self.assertEqual(VERSION, "3.4.0")
         self.assertEqual((ROOT / "VERSION").read_text().strip(), VERSION)
         for f in ("README.md", "README.zh-TW.md", "skill/SKILL.md", "skill/references/scorecard.md"):
             self.assertIn(VERSION, (ROOT / f).read_text(encoding="utf8"))
@@ -140,6 +141,82 @@ class RiskTests(unittest.TestCase):
                             "s = min(2, max(0.25, B / R))", "m(t, k) = 1 + (k - 1) * s",
                             "examples/adaptive-ranges.csv demo-plan.json --extra 4",
                             "--scenarios examples/adaptive-scenarios.csv --volatility-plan demo-plan.json"):
+                self.assertIn(literal, guide)
+
+    def test_target_readme_replay(self):
+        """One synthetic bar per session, no trading logic. Check both directions."""
+        examples = ROOT / "examples"
+        levels = [1000, 2000, 5000, 10000, 20000]
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, targets = Path(tmp) / "demo-plan.json", Path(tmp) / "demo-target-plan.json"
+            python = [sys.executable, "-B", "-X", "utf8"]
+            subprocess.check_output(python + ["skill/scripts/adaptive.py", "examples/adaptive-ranges.csv",
+                                              str(plan), "--extra", "4"], cwd=ROOT)
+            key = subprocess.check_output(python + ["skill/scripts/target.py", "examples/target-sessions.csv",
+                                                    str(targets), "--anchor", "500000", "--targets",
+                                                    *map(str, levels)], cwd=ROOT, encoding="utf8").strip()
+            schedule = json.loads(targets.read_text(encoding="utf8"))
+            self.assertEqual(key, schedule["plan_id"])
+            self.assertEqual(schedule["targets"], levels)
+            self.assertEqual(len(schedule["sessions"]), 132)
+            with (examples / "target-runs.csv").open(encoding="utf8", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual([int(row["target_points"]) for row in rows], levels)
+            for j, (level, row) in enumerate(zip(levels, rows)):
+                self.assertEqual(row["plan_id"], key)
+                original, price, pivot = 10000, schedule["anchor"], None
+                up = down = peak = trough = 0
+                for i, session in enumerate(schedule["sessions"], start=1):
+                    close = {6: 10050, 7: 10100, 9: 9950}.get(i, 10000)
+                    self.assertTrue(session["low"] <= min(original, close) <=
+                                    max(original, close) <= session["high"])
+                    ready = session["status"] == "ready"
+                    if ready and pivot is None:
+                        pivot = round(price)
+                    price += (close - original) * session["factors"][j]
+                    original = close
+                    if not ready:
+                        pivot = None
+                        continue
+                    move = round(price) - pivot
+                    peak, trough = max(peak, move), max(trough, -move)
+                    if abs(move) >= level:
+                        up += int(move > 0)
+                        down += int(move < 0)
+                        pivot = round(price)
+                fields = ("up_moves", "down_moves", "max_up_points", "max_down_points")
+                self.assertEqual((up, down, peak, trough), (1, 1, level, level))
+                self.assertEqual(tuple(int(row[f]) for f in fields), (up, down, peak, trough))
+
+            args = [self.sample, "--scenarios", examples / "adaptive-scenarios.csv",
+                    "--volatility-plan", plan, "--target-plan", targets, "--target-runs"]
+            result = self.run_cli(*args, examples / "target-runs.csv")
+            g = result["summary"]["resilience"]
+            points = g["target_stress"]
+            self.assertEqual((points["warmup"], points["calibrated"]), (5, 127))
+            self.assertEqual(points["g2_pass"], levels)
+            self.assertEqual(points["g3_pass"], levels[2:])
+            self.assertEqual(points["first_capital_hit_points"], {"10": 0, "20": 0, "30": None})
+            self.assertEqual((result["scores"]["G2"], result["scores"]["G3"]), (3, 1.2))
+            self.assertEqual((result["total"], result["grade"], g["score"]), (63.2, "C+", 13.2))
+            self.assertEqual(result["summary"]["live_decision"], "not_ready")
+            veto = self.run_cli(*args, examples / "target-veto.csv", code=1)
+            self.assertEqual(veto["status"], "veto")
+            self.assertEqual(veto["veto"], ["capital shortfall: target@20000pt"])
+            self.assertIsNone(veto.get("total"))
+
+    def test_target_readme_contract(self):
+        for filename in ("README.md", "README.zh-TW.md"):
+            guide = (ROOT / filename).read_text(encoding="utf8")
+            for template in ("target-sessions.csv", "target-runs.csv"):
+                header = (SKILL / "templates" / template).read_text(encoding="utf8").strip()
+                self.assertIn(header, guide)
+                self.assertEqual((ROOT / "examples" / template).read_text(encoding="utf8").splitlines()[0],
+                                 header)
+            for literal in ("--anchor 500000 --targets 1000 2000 5000 10000 20000",
+                            "--target-plan demo-target-plan.json --target-runs examples/target-runs.csv",
+                            "--target-runs examples/target-veto.csv", "capital shortfall: target@20000pt",
+                            "m = max(1, T / W)", "63.2/100", "13.2/15", "first_capital_hit_points"):
                 self.assertIn(literal, guide)
 
     def test_published_volatility_example(self):

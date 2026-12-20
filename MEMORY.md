@@ -18,3 +18,5 @@
 
 - v3.3.0 uses the five latest completed ranges and the previous 60 within each group. Keep the unrounded synthetic close across factor changes. A constant schedule should reproduce the fixed control under the same initial price and rounding convention. Test prefix stability and isolation between groups.
 - In the two-group synthetic fixture, level 3 ends at 2× for day and 5× for night. Level 10 spans 5.5× to 19×. The current-ratio check uses 5.5×. Rebuild the plan after changing the ranges or levels and regenerate the tagged synthetic batch. A matching identifier alone cannot verify engine reruns.
+
+- v3.4.0 keeps the 5/60 adaptive plan and the five-session point plan independent. Both demo plans use the same 132 session ranges. Rebuild their identifiers when inputs change. Test a scored batch, a funding veto and the legacy path without targets. Keep the 16 archived sources and both exchange links in both guides.

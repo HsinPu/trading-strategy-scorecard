@@ -1,5 +1,23 @@
 # Changelog · 版本紀錄
 
+## v3.4.0
+
+[English guide](README.md) · [繁體中文說明](README.zh-TW.md) · [Changes since 3.3.0](https://github.com/HsinPu/trading-strategy-scorecard/compare/v3.3.0...v3.4.0)
+
+### 目標波幅壓測
+
+- 新增 [target.py](skill/scripts/target.py)。每場開盤前，取過去連續五場的最高價減最低價，依指定的五個目標點數產生各場倍數。原自適應計畫保留日夜分組的 5／60 場算法。
+- 由原引擎重播，按照逐棒收盤相對起算價的變動分別記錄上漲與下跌。跨場保留起算價，每次達標只算一次。用 `--target-plan` 和 `--target-runs` 匯入。兩種計畫的原始場次必須對齊，各自核對 `plan_id`。
+- 目標組啟用後，G2、G3 各將 3 分平分給兩組。G1、F1、評級限制與資金否決一併檢查目標情境。G 層覆蓋項目從 19 增至 24。沒提供目標資料時保留原配分，報告標記未測。
+- 兩版 README 加入跨場漲跌 20,000 點的演算、合成資料計分和資金不足否決範例。保留原有 16 篇文獻、存檔與期交所資料。
+
+### Point-target stress
+
+- [target.py](skill/scripts/target.py) schedules five point targets using the high-to-low span of the previous five consecutive sessions. Adaptive levels still use separate 5/60 histories per session group.
+- Replay each path in the source engine. Carry the pivot across sessions and count one move per crossing close in the observed direction. Submit `--target-plan` with `--target-runs`. The schedules must agree on the original sessions and each batch must reference its own plan.
+- With targets, G2 and G3 each split three points equally between the two sets. Target evidence also feeds G1, F1, grade ceilings and capital vetoes. G coverage expands from 19 to 24 items. Omitting targets preserves previous weights and leaves the test unobserved.
+- Both guides walk through a 20,000-point rise and fall, a scored synthetic batch and a funding veto. All 16 publications, local archives and exchange references remain available.
+
 ## v3.3.0
 
 [English guide](README.md) · [繁體中文說明](README.zh-TW.md) · [Changes since 3.2.0](https://github.com/HsinPu/trading-strategy-scorecard/compare/v3.2.0...v3.3.0)

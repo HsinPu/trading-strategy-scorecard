@@ -51,6 +51,8 @@
     "recent_median_pct": null,
     "current_multiple": null,
     "scenarios": null,
+    "target_plan": null,
+    "target_runs": null,
     "drawdown_capital_pct": null,
     "margin_stress": {
       "initial_rate_pct": null,
