@@ -1,85 +1,118 @@
-# Trading Strategy Scorecard 3.4.0
+# 交易策略評分卡 v4.0.0
 
-## 資料與稽核
+此版本把 33 個細項加總成 1,000 分。可信度、資格判定、評級上限和送審結論各自保留。所有示範數據均為合成。
 
-Python 3.10 以上，標準函式庫。從技能目錄執行 `python -X utf8 scripts/scorecard.py templates/metrics-example.json`。加入 `--json` 取得各分項、指標與診斷。多份 JSON 依輸入順序逐一列出，同 profile 顯示與首份的差額，使用者需確認期間、資金與成本一致。若要重算輸出，取其中的 metrics 物件。版本間不得直接比較原始分數。
+## 輸入順序
 
-從 [空白範本](../templates/metrics-template.json) 開始。UTF-8 JSON，數值須有限，布林只能用 true 或 false。重複鍵、未知鍵、錯誤型別、非法範圍為 invalid，退出碼 2。必填缺漏為 incomplete，否決為 veto，兩者退出碼 1，均不計分。其餘缺測項計零並列出，與實測失敗分開。成功為 scored，退出碼 0。JSON 模式錯誤送 stderr。
+1. 從 [空白設定](../templates/metrics-template.json) 建立新案。先確認稽核事實、研究選案範圍、成本、撮合例外、帳戶及商品。禁止填入範例的通過值。未測保留 null 或省略。
+2. 使用 Python 3.10 以上的標準函式庫。在技能目錄執行 `python -B -X utf8 scripts/demo.py sample`，可查看全部 JSON、拆檔設定和 CSV 欄名。完整範例為 [metrics-example.json](../templates/metrics-example.json)。
+3. 備妥設定、商品和原始行情後用 `python -B -X utf8 scripts/scorecard.py sample/full.json --plan` 將計畫輸出到標準輸出。實際研究須替換自己的輸入。用來源引擎逐次重播，留存策略、參數、資料、觸價、成交與資金記錄。計畫雜湊僅核對內容。
+4. 將重播併回資料後，用 `python -B -X utf8 scripts/scorecard.py sample/full.json --json`。省略 `--json` 查看文字。Python 從 scripts 匯入 `model.score(dict)` 產生相同物件。未通過格式檢查時 Python 拋例外，CLI 送出標準錯誤，結束碼 2。
+5. 可拆成 CSV，與內嵌表取聯集。同鍵同內容只計一次，重複鍵衝突、非有限值、重複表頭、反向時間與錯配計畫均為錯誤。CSV 內的布林、陣列、數值、物件使用 JSON 字面值，空格位用空欄。識別碼及日期為純文字。禁止執行輸入內的程式。
 
-- 必填布林 costs_included、lookahead_checked、has_oos、params_frozen、rules_clear、known_bias。前 3 項和 rules_clear 必須為真，known_bias 必須為假。含手續費和滑價、成交方式及前視偏誤檢查均須已確認。
-- validation 選 historical（反覆研究的歷史前推）、untouched（從未用來選案）、forward（事前凍結後新增）或 none（否決）。fill_rule 選 next_open、next_bar_open、next_close 或 mixed_next_bar（另填 fill_details 說明例外）。same_close 否決。
-- 必填年數 backtest_years、整數 trades 及 A 至 C 指標。年數低於 1、少於 30 筆、費後 expectancy_r 不正、profit_factor 小於 1.1、max_drawdown_pct 超過 50 均否決。最差月 worst_month_pct 用 −100 至 0，無虧損填 0。最大連虧 max_losing_streak 為整數。百分數 18 代表 18%，excess_return_pp 是年化減基準的百分點。DSR、PBO、前推正比率及 mc_*_rate 用 0 至 1，WFE 是倍數，可超過 1。
-- profile 必填。execution 依下表填各項布林，通過 true、實測失敗 false、無證據 null。按順序對應 F1 至 F7。原生平台核對與事前模擬追蹤分開。評分器不連券商，無法驗證自述。資料有矛盾時先回頭對帳。
+```text
+python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/assets.csv --bars sample/bars.csv --equity sample/equity.csv --trades sample/trades.csv --execution sample/execution.csv --walk sample/walk.csv --stress sample/stress.csv --candidates sample/candidates.csv --stages sample/stages.csv --scenarios sample/scenarios.csv --json
+```
 
-| profile | F1 | F2 | F3 | F4 | F5 | F6 | F7 |
-|---|---|---|---|---|---|---|---|
-| generic | capital | gap | delay | liquidity | data_gap | native | paper |
-| stocks | cash_limit | corporate_actions | delay | liquidity | survivorship | native | paper |
-| txf | margin | overnight_gap | delay | rollover | data_gap | native | paper |
-| crypto_spot | cash_limit | flash_crash | delay | liquidity | exchange_outage | native | paper |
-| crypto_perp | liquidation | funding | delay | liquidity | exchange_outage | native | paper |
-| intraday | margin | session_close | delay | liquidity | data_gap | native | paper |
-| portfolio | shared_capital | joint_drawdown | delay | correlation | data_gap | native | paper |
+## 設定與記帳
 
-## 自動評測
+| 類別 | 輸入及判定 |
+| --- | --- |
+| 版本 | version 為 4.0.0，schema_version 為 4，max_score 為 1000。策略與凍結參數用 strategy_id、params_id，帳戶用 account。source 指向可稽核資料。name 僅供顯示。 |
+| 範圍 | start、end 為含首尾 UTC 記帳日期 YYYY-MM-DD。timezone 保存來源時區，所有事件時間用帶偏移的 ISO 8601，轉 UTC 後配對。商品交易場次依 start 與 session 分組，跨午夜不切盤。 |
+| 金額 | currency 是整個資料包的共同幣別，金額須由來源端完成換匯。unit 是對帳容許的最小貨幣單位。capital 是正期初本金。benchmark_pp 是年化百分點。costs、sizing 填具體假設。 |
+| 稽核 | costs_included、lookahead_checked、has_oos、params_frozen、rules_clear、known_bias 由可查證事實確認。frozen_at 為版本凍結時間。validation 記錄聲明，實際階段由證據重算。warnings 列未解除問題。 |
+| 成交 | fill_rule 支援 next_open、next_bar_open、next_close、mixed_next_bar、event、same_close。混合撮合須填 fill_details，記錄結算、延遲與限價例外。同收盤成交否決。 |
+| 帳戶 | base_shortfall 為原引擎資金不足，確認時附 first_shortfall_at。保證金試算與現金限制另見 F1。 |
 
-欄位名稱區分大小寫，日期 YYYY-MM-DD。每份 CSV 第一列為欄名。CSV 對應的計算結果覆蓋 JSON 同名欄位。其餘欄位只應填入同一期同一策略的已確認資料。單次 CSV 只接受一個 JSON。
+下列每組表名皆可直接加兩個連字號當成 CLI 參數。重播表可重複匯入。每份輸入沿用同一份帳戶、單位和期間，禁止跨幣別併表。
 
-| 參數 | CSV 欄位 | 要求 |
-|---|---|---|
-| --equity | date,equity | 首列為開始前一天本金，其後逐曆日正權益（含浮動，休市日延用），另指定 --benchmark-pp 年化百分點 |
-| --trades | date,pnl,risk | 平倉日排序、費後貨幣損益、正的初始貨幣風險。可加 regime 市況名稱 |
-| --candidates | date,各候選代號 | 日期與權益報酬相同，含目標策略，不含首列本金日。每欄為日報酬小數，至少兩條不同路徑 |
-| --folds | train_end,start,end,is_cagr,oos_cagr | 訓練結束早於測試窗，測試不重疊。兩側年化皆為小數。只用逐年當時可得的資訊 |
-| --stress | kind,variant,net,pf | 外部引擎獨立重撮。cost 搭配 1.5x、2x，parameter 搭配唯一設定代號，至少各一組 |
-| --scenarios | kind,multiple,drawdown_pct,net,trades,max_risk_pct,capital_shortfall,drawdown_capital_pct,entry_leverage,holding_leverage[,plan_id] | [情境重撮](resilience.md)，可單獨搭配一份 JSON，覆蓋整個 scenarios 陣列 |
-| --target-plan 與 --target-runs | scripts/target.py 的 JSON 和[點數情境 CSV](../templates/target-runs.csv) | 成對匯入或在 risk_control 內使用 target_plan 和 target_runs。完整方法見[目標波幅](resilience.md)。 |
-| --volatility-plan | scripts/adaptive.py 輸出的 JSON | 搭配 --scenarios 核對逐場倍數和全表 plan_id，也可在 JSON 內使用 risk_control.volatility_plan 和含識別碼的 scenarios |
+| 表 | 欄位與驗收 |
+| --- | --- |
+| equity | date、equity、flow、open_pnl。首列是起始日前一天的本金，逐日無缺口。flow 為該日淨入金，open_pnl 為當日未平倉損益水位。使用扣累計金流的固定本金帳計日報酬，不套用外部資金的投資績效口徑。 |
+| intraday | at、equity。合併原日終與盤中含倉權益，假定當日金流已先發生。同步重算最大回撤、最長未回高月數、Calmar、G3 的兩個分母。保留原日終結果。 |
+| trades | trade_id、symbol、signal_at、order_at、entry_at、exit_at、pnl、fees、risk、regime、classified_at。每筆完整平倉一列，拆單先按交易合併。pnl 已扣費，fees 用於核對，risk 為實際成交的正初始風險金額。 |
+| candidates | date 加每個候選的每日小數報酬。須含受評路徑。DSR 保留試驗次數，PBO 用相異路徑，8／10／12／14 區塊並列，12 區塊計分。 |
+| walk | train_end、start、end、is_cagr、oos_cagr。訓練先於測試，測試窗不重疊。以天數加權對數成長還原訓練與測試年化值，再計 WFE。CAGR 是小數。 |
+| stress | kind、variant、net、pf、source。parameter 至少一個已重播的擾動，cost 需 1.5x 及 2x 原引擎重撮。 |
+| stages | stage_id、strategy_id、params_id、start、end、first_seen_at、unused、source。untouched 與 forward 各自一段，不重疊。版本吻合、凍結後首次使用、未參與選案、對帳成功才具備資格。前瞻資料須在凍結後新增。 |
+| execution | scope、check、result、source。每個商品用自己的 symbol 作範圍，共用帳用 @account。result 為 true、false、null。缺出處視為未查驗。 |
+| assets、bars、extra、scenarios | 詳見[重播與風險規格](resilience.md)。同一計畫的目標情境也可以 --target-runs 匯入。 |
 
-以權益日終觀測計算 CAGR、最大回撤、最長水下日數、Sharpe、Sortino、Calmar。年化 365.25 日，風險比率以零為基準。日終資料不能驗證盤中回撤。完整月末計算 3／6／12／24 月滾動正報酬比與最差報酬，另列水下時間占比、最佳月季年移除後淨利、各期損益。移除交易或期間只做固定路徑診斷，不會重撮補位。逐筆另計最近 365 日 PF、去前三與前 1% 淨利，SQN 為平均 R 除樣本標準差乘 √min(N,100)。
+全期及各階段核對「期末含倉權益 − 期初含倉權益 − 淨入金」等於「已扣費平倉損益 ＋ 未平倉損益變動」。報告列實差、容許差及是否通過。全期對不上時先待補。跨界單保留金額及暴險，不進驗證期完整筆數。以 UTC 日曆日及同段有效交易同時達標判斷，獨立保留樣本 90 日 30 筆，前瞻 180 日 50 筆。已檢視的歷史前推仍歸歷史。
 
-以 [DSR](https://davidhbailey.com/dhbpapers/deflated-sharpe.pdf) 近似計算，日 Sharpe 跨案標準差和試驗總數決定零均值下的門檻，並校正偏態及非超額峰度。填 dsr 時必須提供正整數 trials_k 和同長度的 trial_sharpes_daily 陣列（至少兩筆）。相關試驗、選案範圍不全或自相關會影響可信度。PBO 採 [CSCV](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)，去重後等分 8、10、12、14 段，捨去尾端餘數。12 段計分，窮舉一半訓練一半測試，訓練 Sharpe 第一在測試平均名次不高於中位數算失敗，並列首名均分。這是選案風險診斷。WFE 用測試窗日數幾何加權的測試年化除訓練年化，分母須正。
+## 33 項配分
 
-Monte Carlo 使用固定貨幣損益、連續 1／5／10 筆有放回抽樣，按原筆數截斷。預設 --runs 10000、--seed 161，支援 100 至 100000 次。逐筆抽樣計分，另兩組與最大連敗、恢復等待筆數第 95 百分位供診斷。mc_loss_rate 為終值不高於本金的比例，mc_ruin_rate 為平倉權益曾不正，mc_margin_rate 為低於固定 --maintenance 金額。缺門檻留空。未模擬盤中追繳、強平或動態口數。
+| 編號 | 項目 | 分數 | 欄位或規則 |
+| --- | --- | ---: | --- |
+| A1 | 年化超額報酬 | 50 | excess_return_pp |
+| A2 | 每筆淨期望值 | 40 | expectancy_r |
+| A3 | 獲利因子 PF | 30 | profit_factor |
+| B1 | 最大回撤 | 70 | max_drawdown_pct |
+| B2 | 回撤持續時間 | 40 | drawdown_duration_months |
+| B3 | 最差單月 | 35 | worst_month_pct |
+| B4 | 連續虧損 | 35 | max_losing_streak |
+| C1 | 夏普比率 | 40 | sharpe |
+| C2 | 索提諾比率 | 30 | sortino |
+| C3 | 卡瑪比率 | 30 | calmar |
+| D1 | 交易樣本數 | 15 | trades |
+| D2 | 修正夏普比率 DSR | 30 | dsr |
+| D3 | 系統品質 SQN | 15 | sqn |
+| D4 | 移除前三大贏單 | 30 | top3 |
+| D5 | 過度擬合機率 PBO | 30 | pbo |
+| E1 | 前推獲利比例 | 40 | walk_forward_positive_ratio |
+| E2 | 前推效率 WFE | 25 | wfe |
+| E3 | 參數敏感度 | 35 | param_sensitivity |
+| E4 | 成本增加 | 30 | costs |
+| E5 | 市場環境 | 25 | regimes |
+| E6 | 蒙地卡羅模擬 | 25 | mc_dd95_pct |
+| F1 | 可用資金 | 20 | capital |
+| F2 | 市場或持倉風險 | 20 | market |
+| F3 | 成交延遲 | 20 | delay |
+| F4 | 交易限制與曝險 | 10 | exposure |
+| F5 | 資料與市場中斷 | 10 | data |
+| F6 | 原生平台 | 10 | native |
+| F7 | 模擬交易 | 10 | paper |
+| G1 | 單筆初始風險 | 40 | initial_risk_limit |
+| G2 | 波動適應能力 | 50 | volatility_adaptation |
+| G3 | 回撤承受能力 | 60 | reverse_stress |
+| G4 | 跳空與執行壓測 | 30 | gap_and_execution |
+| G5 | 風險漂移 | 20 | risk_drift |
 
-## 計分與限制
+A 至 E 的 17 條曲線保留 [anchors.py](../scripts/anchors.py) 的原始 95 個節點。區間內線性內插，外側取端點，再按各項滿分換算。B3 取跌幅絕對值。E3 取參數變動後費後淨利比例偏離 1 的最大百分比。中途不取整。以下 clip 一律截在 0 至 1。
 
-[錨點](../scripts/anchors.py) 分段線性內插後按下表各項滿分等比例換算，截在端點。分項四捨五入至一位後加總，詳細對應見 [model.py](../scripts/model.py)。
+- D4 用正基準 B 扣掉最多三筆正贏單，不重撮。30 × clip(剩餘淨利 ÷ B ÷ 0.8)。
+- E4 各次 PF ≥ 1.10 才得分。1.5 倍上限 10 分，2 倍上限 20 分，各乘 clip(該次淨利 ÷ B)。
+- E5 先宣告 regimes 至少三個相斥市況，每筆須在訊號前或當時完成分類。25 × 費後獲利且至少 30 筆的組數 ÷ 全組數。空組留在分母。
+- E6 在 simulation 設 runs、seed、maintenance 金額。依交易次序做 1、5、10 筆區塊重抽，單筆版本計分。DD95 的 0、15、30、50、75% 對應 1、1、0.75、0.25、0，線性內插。此值乘 25，再乘 0.5 加四項補分的總和。DD99、虧損率、破產率、資金不足率的補分分別為 0.2、0.1、0.1、0.1 乘以 clip(1 − 觀測值 ÷ 對應門檻)，門檻依序為 100%、20%、5%、10%。
+- F1 至 F7 每項全部適用範圍均通過才取滿分。generic、stocks、txf、crypto_spot、crypto_perp、intraday、portfolio 的檢查清單見 [margin.py](../scripts/margin.py)。現股當沖使用 stocks 搭配 intraday 特性，保留現金限制。多商品自動併入共用資金、聯合回撤與相關性。可用 checklist(m) 列出所有範圍和欄名。
+- G 共 200 分，按[壓測規格](resilience.md)重播。所有情境仍在原帳戶計算。
 
-| 層 | 項目順序 | 分值 |
-|---|---|---|
-| A 獲利 | 超額年化、期望 R、PF | 5、4、3 |
-| B 風控 | 最大回撤、回撤月數、最差月、連虧 | 8、4、4、4 |
-| C 效率 | Sharpe、Sortino、Calmar | 4、3、3 |
-| D 統計 | 交易數、DSR、SQN、去前三、PBO | 2、3、2、3、3 |
-| E 穩健 | 正前推比、WFE、參數、成本、市況、抽樣 | 4、3、4、3、3、3 |
-| F 執行 | 依 profile 對照 | 2、2、2、1、1、1、1 |
-| G 資金風險與壓測 | 初始風險上限、波動適應、反向壓測、跳空與執行、風險漂移 | 4、3、3、3、2 |
+## 資格、上限與判讀
 
-[G 層計分細則與保證金](resilience.md)列出 v3.4.0 的評級限制。新版波動按同盤別已結束的場次自動調整，必測 1.5、2、3、5、10 五個等級，只測原組時 G2 與 G3 每關各 0.6 分。加測五個目標點數時，兩組各五關，每關各 0.3 分。目標組另須實測雙向移動。G2 檢查費後正淨利、至少 20% 基準筆數及單筆風險不超過 3% 與任何較低預算。G3 逐關要求沿途兩種回撤都低於 10%、20%、30%、30%、30%。最高單筆風險超過 20% 或任一波動情境回撤超過 60%，評級最高 D。確認資金不足或情境高點回撤達 100% 直接否決，優先於必填缺漏。
+確認費用未計、存在已知偏誤、無前視稽核未通過、規則不明、沒有樣本外、沒有驗證、同收盤成交、少於一年、少於 30 筆、PF 低於 1.10、期望值非正、原帳高點回撤超過 50%、已核實全期費後淨利非正、任一帳實測資金不足或權益耗盡，均否決。必要資料缺失先列待補。否決優先，缺項仍列。格式錯誤須修正後重送。
 
-`txf`、`intraday`、`crypto_perp` 須以 `risk_control.margin_stress` 與情境槓桿檢查 F1，其他 profile 可選用。F1 在假設原始或維持保證金需求超過當時權益時失敗。仍保留 `metrics.execution` 原始聲明，結論以 `summary.execution` 的有效狀態為準。缺少保證金資料無法通過。無 G 證據時 G 為零，評級最高 B+。
+| 未取整下限 | 950 | 900 | 850 | 800 | 750 | 700 | 650 | 600 | 0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 原始等級 | A+ | A | A− | B+ | B | B− | C+ | C | D |
 
-去前三仍賺 yes，僅去一筆仍賺 partial 給一半，其餘 no。參數用擾動淨利相對正基準最大絕對變化百分數。成本 2x 通過給 3、僅 1.5x 給 1，需淨利正且 PF ≥1.1。市況至少三組、各至少 30 筆且皆賺為 all 給 3，部分賺 some 給 1，均未通過 none 給 0。抽樣 95% 回撤在 15、30、50、75% 對應滿分比例 1、0.75、0.25、0，再乘 0.5 加上四個加權保留比例的總和。四項為 99% 回撤、終值虧損、破產、維持金不足，權重 0.2、0.1、0.1、0.1，分別從零線性扣至 100%、20%、5%、10%，缺項不加分。
+歷史最高 B，獨立保留樣本最高 A−，前瞻最高 A+。達標驗證期的費後淨利非正時最高 B。所有上限同時套用，取最低且不扣總分。
 
-原始 A+、A、B+、B、C+、C 門檻依序 93、85、78、70、62、55，以下 D。歷史前推或缺 DSR／PBO 最高 B+，少於 100 筆、未凍結或 PBO ≥0.5 最高 B，資金檢查失敗或抽樣破產率 ≥5% 最高 C。與 [G 層上限](resilience.md)合併後採最低上限，保留原分。
+| 最高評級 | 觸發條件，符合任一項即適用 |
+| --- | --- |
+| A− | 全期 30 至 99 筆有效平倉，或 F6 原生平台、F7 模擬交易仍有未驗證項目 |
+| B+ | G 低於 150 分、缺 DSR 或 PBO、未設單筆風險預算、G1 上限執行未驗證、最大單筆初始風險超過 3%，或已達最低樣本的驗證期費後獲利但 PF 低於 1.10 |
+| B | 參數未凍結、PBO 達 50%、超過事前風險預算、最大單筆初始風險超過 5%、壓測回撤超過 25%、當下波動超出已測範圍，或 F2 至 F7 任一實測失敗 |
+| C | 最大單筆初始風險超過 10%、壓測回撤超過 40%、蒙地卡羅破產率達 5%、保證金試算超過權益，或 F1 實測未通過但未確認資金不足 |
+| D | 最大單筆初始風險超過 20%，或壓測回撤超過 60% |
 
-驗證可信度代表證據覆蓋程度，非成功機率。15 個統計與穩健欄位覆蓋占 30，G 層 19 項（加入目標後為 24 項）證據覆蓋占 10，七個執行檢查覆蓋占 20，凍結 10，樣本每 10 筆 1 分上限 10，歷史／未見／前瞻各 5／15／20。失敗也是已測證據。任何執行失敗為 failed，缺項、警訊、評級限制或尚無前瞻為 incomplete。checks complete 僅表示已完成列出的檢查。全部錨點、權重與限制是研究預設，尚無跨市場外部校準。僅供研究，非投資建議。
+缺 DSR、PBO、F6、F7 或 G1 執行查驗，只把對應貢獻設為零，保留原值未知。未知和已測失敗分列。可信度另計 100 分。統計證據 15 欄占 30、事前情境完成比例占 10、7 項執行的證據完整度占 20、凍結 10、樣本每 10 筆 1 分最高 10、階段 5／15／20。已測失敗也算有證據。
 
-## 結尾與實盤判斷
-
-每個策略的文字報告以整體評估收尾。JSON 與 Python 的 `score(m)` 提供 `summary`。已評分時，`overall_score` 等於原輸出的 `total`，`max_score` 為 100。`quality_grade` 為套用上限後的策略品質等級，`raw_grade` 為原始等級。`confidence` 單獨列出，已計入 F 的執行分數不再加一次。`execution` 提供 `score`、`max_score` 和 `passed`、`failed`、`missing` 三份清單。通過項目數與加權分數分別顯示。`resilience` 列出 G 分數、缺項、各門檻首次觸及的波動倍數及補驗狀態。
-
-依下列順序解讀 `live_decision`，稽核結果與執行準備狀態分開處理。
-
-1. 輸入無效或必填缺漏為 `insufficient_evidence`，稽核否決為 `not_ready`。均不給分，不得代填零分。
-2. 已評分但執行檢查有失敗時，`readiness` 為 `failed`，判為 `not_ready`。同時列出其他缺證，先處理失敗項目。
-3. 其餘缺證、警訊、評級限制或缺少前瞻驗證時，`readiness` 為 `incomplete`，判為 `insufficient_evidence`。CSV 逐筆淨利與權益變化差額絕對值超過 0.01 時也會加入警訊。僅重送 `metrics` 無法重建此對帳，保留原始報告並以 CSV 重跑。
-4. 僅在 `checks complete` 時列為 `manual_review`。可交人工審查策略品質與風險，評分卡不核准實盤。
+只有 scored 且總分至少 850、最終至少 A−、前瞻達標、所有適用執行查驗通過、無任何額外限制或待解警訊，才可交人工審查。其餘按原因回報 not_ready 或 insufficient_evidence。任何輸出都不授權交易。
 
 ## 來源
 
-指標定義、門檻與方法說明取自以下公開來源（存檔副本與索引見 repo 的 `docs/README.md`）：
+以下資料提供指標與驗證方法的背景。配分與門檻屬本專案規則。
 
 - Stratifyre — [Performance Metrics](https://stratifyre.com/docs/backtesting/performance-metrics/)
 - CME Group — [Moving Beyond the Illusion of Backtests](https://www.cmegroup.com/articles/2026/moving-beyond-the-illusion-of-backtests.html)

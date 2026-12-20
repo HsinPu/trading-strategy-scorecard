@@ -1,270 +1,244 @@
-"""Trading Strategy Scorecard v3.4.0. Pure scoring functions."""
+"""Scorecard v4. Grade ceilings, evidence coverage and review are independent."""
 import math
-from resilience import COVERAGE_ITEMS, LABELS, assess, shortfalls, validate_risk
+
 from anchors import ANCHORS, _interp
+from evidence import baseline
+from inputs import AUDIT, CONTEXT, VERSION, digest, normalize
+from margin import execution
+from resilience import LABELS, assess, clip
 
-VERSION = "3.4.0"
-LAYER_MAX = dict(A=12, B=20, C=10, D=13, E=20, F=10, G=15)
-PROFILES = {
-    "generic": "capital,gap,delay,liquidity,data_gap,native,paper",
-    "stocks": "cash_limit,corporate_actions,delay,liquidity,survivorship,native,paper",
-    "txf": "margin,overnight_gap,delay,rollover,data_gap,native,paper",
-    "crypto_spot": "cash_limit,flash_crash,delay,liquidity,exchange_outage,native,paper",
-    "crypto_perp": "liquidation,funding,delay,liquidity,exchange_outage,native,paper",
-    "intraday": "margin,session_close,delay,liquidity,data_gap,native,paper",
-    "portfolio": "shared_capital,joint_drawdown,delay,correlation,data_gap,native,paper",
-}
-CHECKS = ("costs_included", "lookahead_checked", "has_oos", "params_frozen",
-          "rules_clear", "known_bias")
-REQUIRED = ("backtest_years trades excess_return_pp expectancy_r profit_factor "
-            "max_drawdown_pct drawdown_duration_months worst_month_pct "
-            "max_losing_streak sharpe sortino calmar").split()
-PROB = "dsr pbo walk_forward_positive_ratio mc_loss_rate mc_ruin_rate mc_margin_rate".split()
-OPTIONAL = PROB + ("sqn wfe param_sensitivity mc_dd95_pct mc_dd99_pct trials_k "
-                   "roundtrip_cost_pct capacity_usdt turnover_pm t_stat").split()
-ENUM = {
-    "profile": tuple(PROFILES),
-    "fill_rule": ("next_open", "next_close", "next_bar_open", "mixed_next_bar", "same_close"),
-    "validation": ("historical", "untouched", "forward", "none"),
-    "regimes": ("all", "some", "none"),
-    "cost_stress": ("2x", "1.5x", "none"),
-    "robust_without_top3": ("yes", "partial", "no"),
-}
-
-GRADES = [(93, "A+"), (85, "A"), (78, "B+"), (70, "B"), (62, "C+"), (55, "C"), (0, "D")]
-POINTS = dict(A1=5, A2=4, A3=3, B1=8, B2=4, B3=4, B4=4, C1=4, C2=3, C3=3,
-              D1=2, D2=3, D3=2, D4=3, D5=3, E1=4, E2=3, E3=4, E4=3, E5=3, E6=3,
-              F1=2, F2=2, F3=2, F4=1, F5=1, F6=1, F7=1, G1=4, G2=3, G3=3, G4=3, G5=2)
+POINTS = dict(A1=50, A2=40, A3=30,
+              B1=70, B2=40, B3=35, B4=35,
+              C1=40, C2=30, C3=30,
+              D1=15, D2=30, D3=15, D4=30, D5=30,
+              E1=40, E2=25, E3=35, E4=30, E5=25, E6=25,
+              F1=20, F2=20, F3=20, F4=10, F5=10, F6=10, F7=10,
+              G1=40, G2=50, G3=60, G4=30, G5=20)
+LAYER_MAX = dict(A=120, B=180, C=100, D=120, E=180, F=100, G=200)
+GRADES = [(950,"A+"), (900,"A"), (850,"A−"), (800,"B+"), (750,"B"),
+          (700,"B−"), (650,"C+"), (600,"C"), (0,"D")]
+ORDER = [label for _,label in GRADES]
 FIELDS = ("excess_return_pp expectancy_r profit_factor max_drawdown_pct "
           "drawdown_duration_months worst_month_pct max_losing_streak sharpe sortino calmar "
-          "trades dsr sqn robust_without_top3 pbo walk_forward_positive_ratio wfe "
-          "param_sensitivity cost_stress regimes mc_dd95_pct").split()
+          "trades dsr sqn top3 pbo walk_forward_positive_ratio wfe "
+          "param_sensitivity costs regimes mc_dd95_pct").split()
+NAMES = dict(zip(POINTS, FIELDS + ["capital", "market", "delay", "exposure", "data", "native", "paper"]
+                 + list(LABELS)))
+UNITS = dict(zip(POINTS, "pp R ratio pct months pct trades ratio ratio ratio trades probability SQN fraction probability fraction ratio pct runs fraction pct".split()))
+EVIDENCE = ("dsr pbo sqn trials_k wfe walk_forward_positive_ratio param_sensitivity costs regimes top3 "
+            "mc_dd95_pct mc_dd99_pct mc_loss_rate mc_ruin_rate mc_margin_rate").split()
 
 
-def validate(m):
-    if not isinstance(m, dict):
-        raise ValueError("expected a JSON object")
-    validate_risk(m.get("risk_control"))
-    allowed = {"risk_control"} | set(CHECKS) | set(REQUIRED+OPTIONAL) | set(ENUM) | {"name", "execution", "fill_details", "trial_sharpes_daily"}
-    extra = set(m)-allowed
-    if extra:
-        raise ValueError(f"unknown keys {sorted(extra)}")
-    samples = m.get("trial_sharpes_daily")
-    if samples is not None:
-        if (not isinstance(samples, list) or len(samples)<2 or
-                any(type(x) not in (int,float) or not math.isfinite(x) for x in samples)):
-            raise ValueError("trial_sharpes_daily needs at least two finite values")
-        if m.get("trials_k") is not None and len(samples)!=m["trials_k"]:
-            raise ValueError("trial_sharpes_daily length must match trials_k")
-    for k in CHECKS:
-        if m.get(k) is not None and type(m[k]) is not bool:
-            raise ValueError(f"{k} must be boolean")
-    for k in ("name", "fill_details"):
-        if m.get(k) is not None and (not isinstance(m[k], str) or not m[k].strip()):
-            raise ValueError(f"{k} must be nonempty text")
-    for k, choices in ENUM.items():
-        if m.get(k) is not None and m[k] not in choices:
-            raise ValueError(f"{k} expects {choices}")
-    for k in REQUIRED+OPTIONAL:
-        x = m.get(k)
-        if x is None:
-            continue
-        if type(x) not in (int, float) or not math.isfinite(x):
-            raise ValueError(f"{k} must be a finite number")
-        if k in ("trades", "max_losing_streak", "trials_k") and type(x) is not int:
-            raise ValueError(f"{k} must be an integer")
-        if k in PROB and not 0 <= x <= 1:
-            raise ValueError(f"{k} must be in [0,1]")
-        if k == "worst_month_pct" and not -100 <= x <= 0:
-            raise ValueError("worst_month_pct must be in [-100,0]")
-        if k not in ("excess_return_pp expectancy_r worst_month_pct sharpe sortino calmar "
-                     "sqn wfe t_stat").split() and x < 0:
-            raise ValueError(f"{k} cannot be negative")
-    if m.get("trials_k") == 0:
-        raise ValueError("trials_k must be positive")
-    if (m.get("max_losing_streak") or 0) > (m.get("trades") or 0) and m.get("trades") is not None:
-        raise ValueError("max_losing_streak exceeds trades")
-    if m.get("mc_dd99_pct") is not None and m["mc_dd99_pct"] < (m.get("mc_dd95_pct") or 0):
-        raise ValueError("mc_dd99_pct below mc_dd95_pct")
-    ex = m.get("execution", {})
-    if not isinstance(ex, dict):
-        raise ValueError("execution must be an object")
-    for key, value in ex.items():
-        if key not in PROFILES.get(m.get("profile"), "").split(",") or not key:
-            raise ValueError(f"unknown execution check {key}")
-        if value is not None and type(value) is not bool:
-            raise ValueError(f"{key} expects true, false or null")
+def curve_score(code, x):
+    curve = ANCHORS["PARAM" if code=="E3" else code]
+    return POINTS[code]*(_interp(abs(x) if code=="B3" else x,curve)/max(y for _,y in curve))
 
 
-def samples_constant(m):
-    values = m.get("trial_sharpes_daily")
-    return values and min(values)==max(values)
+def simulation_score(b):
+    ratio = _interp(b["mc_dd95_pct"], [(0,1),(15,1),(30,.75),(50,.25),(75,0)])
+    penalty = [("mc_dd99_pct",.2,100),("mc_loss_rate",.1,.2),
+               ("mc_ruin_rate",.1,.05),("mc_margin_rate",.1,.1)]
+    return 25*ratio*(.5+math.fsum(w*clip(1-b[k]/limit) for k,w,limit in penalty if b.get(k) is not None))
+
+
+def contribution(code, b):
+    v = b.get(NAMES[code])
+    if v is None:
+        return 0 if code in ("D2","D5") else None
+    if code == "D4":
+        return 30*clip(v/.8)
+    if code == "E4":
+        return math.fsum(weight*clip(v[k]["retention"]) for k,weight in (("1.5x",10),("2x",20))
+                         if v[k]["pf"] >= 1.1)
+    if code == "E5":
+        return 25*v
+    if code == "E6":
+        return simulation_score(b)
+    return curve_score(code,v)
 
 
 def grade(total):
-    return next(label for threshold,label in GRADES if total >= threshold)
+    return next(label for t,label in GRADES if total >= t)
 
 
-def score(m, *, unreconciled_pnl=0):
-    """Return the score and one decision after all input checks."""
-    if type(unreconciled_pnl) not in (int, float) or not math.isfinite(unreconciled_pnl):
-        raise ValueError("unreconciled_pnl must be finite")
-    result = _score(m, unreconciled_pnl)
-    result["summary"] = summarize(result, m.get("validation"))
-    return result
-
-
-def summarize(result, validation):
-    """Keep coverage separate from points. No outcome authorizes trading."""
-    if result["status"] == "veto":
-        return dict(live_decision="not_ready", veto=result["veto"])
-    if result["status"] == "incomplete":
-        return dict(live_decision="insufficient_evidence", missing=result["missing"])
-
-    checks = [label for code, label in result["labels"].items() if code.startswith("F")]
-    failed = result["failed"]
-    missing = result["missing"]
-    execution = dict(
-        score=result["layers"]["F"], max_score=LAYER_MAX["F"],
-        passed=[k for k in checks if k not in failed and k not in missing],
-        failed=failed, missing=[k for k in checks if k in missing],
-    )
-    decision = {"failed": "not_ready", "incomplete": "insufficient_evidence",
-                "checks complete": "manual_review"}[result["readiness"]]
-    return dict(overall_score=result["total"], max_score=sum(LAYER_MAX.values()),
-                quality_grade=result["grade"], raw_grade=result["raw_grade"],
-                confidence=result["confidence"], execution=execution,
-                resilience=dict(score=result["layers"]["G"], max_score=LAYER_MAX["G"],
-                                **result["resilience"]),
-                validation=validation, readiness=result["readiness"],
-                live_decision=decision)
-
-
-def _score(m, unreconciled_pnl):
-    validate(m)
-    shortfall = shortfalls(m)
-    if shortfall:
-        return dict(status="veto", veto=["capital shortfall: " + x for x in shortfall])
-    audit = list(CHECKS)+["profile", "validation", "fill_rule"]
-    if m.get("fill_rule") == "mixed_next_bar":
-        audit.append("fill_details")
-    required = audit + REQUIRED
-    if m.get("dsr") is not None:
-        required.extend(["trials_k","trial_sharpes_daily"])
-    missing = [k for k in required if m.get(k) is None]
-    if missing:
-        return dict(status="incomplete", missing=missing)
-    veto = [key for key in ("costs_included","lookahead_checked","has_oos","rules_clear") if not m[key]]
-    if m["known_bias"]:
-        veto.append("known_bias")
-    if m["fill_rule"] == "same_close":
-        veto.append("same_close")
-    if m["validation"] == "none":
-        veto.append("no validation")
-    for k, bad in [("expectancy_r", m["expectancy_r"] <= 0), ("profit_factor", m["profit_factor"] < 1.1),
-                   ("backtest_years", m["backtest_years"] < 1), ("trades", m["trades"] < 30),
-                   ("max_drawdown_pct", m["max_drawdown_pct"] > 50)]:
-        if bad:
-            veto.append(k)
-    if veto:
-        return dict(status="veto", veto=veto)
-    ex = dict(m.get("execution", {}))
-    keys = PROFILES[m["profile"]].split(",")
-    risk_ratios, report, caps, warnings = assess(m)
-    # The margin screen can only restrict F1. Keep the original declaration in metrics.
-    margin = report["margin_stress"]
-    if margin:
-        original = ex.get(keys[0])
-        margin["declared_capital_check"] = original
-        if margin["passed"] is False or (original is True and margin["passed"] is None):
-            ex[keys[0]] = margin["passed"]
-        margin["effective_capital_check"] = ex.get(keys[0])
-    labels = dict(zip(POINTS, FIELDS+keys))
-    ratios = {}
-    missing = []
-    notes = []
-    for code, key in labels.items():
-        v = (ex if code[0]=="F" else m).get(key)
-        if v is None:
-            missing.append(key)
-            ratios[code] = 0
-        elif code.startswith("F"):
-            ratios[code] = int(v)
-        elif code in ("D4", "E4", "E5"):
-            ratios[code] = {"yes":1,"partial":.5,"no":0,"none":0,"2x":1,
-                            "1.5x":1/3,"all":1,"some":1/3}[v]
-        elif code == "E6":
-            risk = _interp(v, [(0,1),(15,1),(30,.75),(50,.25),(75,0)])
-            ratios[code] = risk
-        else:
-            curve = ANCHORS["PARAM" if code=="E3" else code]
-            ratios[code] = _interp(abs(v) if code=="B3" else v, curve)/max(y for x,y in curve)
-    for k in ("mc_dd99_pct","mc_loss_rate","mc_ruin_rate","mc_margin_rate"):
-        if m.get(k) is None:
-            missing.append(k)
-    if m.get("mc_dd95_pct") is not None:
-        # Half the evidence weight is the tail drawdown. Missing subtests earn no credit.
-        ratios["E6"] *= .5 + sum(weight * max(0,1-m[k]/limit) for k,weight,limit in [
-            ("mc_dd99_pct",.2,100),("mc_loss_rate",.1,.2),("mc_ruin_rate",.1,.05),
-            ("mc_margin_rate",.1,.1)] if m.get(k) is not None)
-    labels.update(zip(risk_ratios, LABELS))
-    ratios.update(risk_ratios)
-    missing.extend(report["missing"])
-    notes.extend(warnings)
-    scores = {k:round(v*POINTS[k]+1e-10,1) for k,v in ratios.items()}
-    layers = {l:round(sum(v for k,v in scores.items() if k[0]==l),1) for l in LAYER_MAX}
-    total = round(sum(layers.values()),1)
-    if layers["G"] < 12:
-        caps["G below 12/15"] = "B+"
-        report["revalidation_required"] = True
-    if m["validation"] == "historical":
-        caps["historical only"] = "B+"
-    if not m["params_frozen"]:
-        caps["parameters not frozen"] = "B"
-    if m["trades"] < 100:
-        caps["small sample"] = "B"
-    if m.get("pbo") is None or m.get("dsr") is None:
-        caps["selection evidence incomplete"] = "B+"
-    if (m.get("pbo") or 0) >= .5:
+def limits(b, g, f, frozen, g_total):
+    caps = {}
+    if b["phase"] == "historical":
+        caps["historical"] = "B"
+    if b["phase"] == "untouched":
+        caps["untouched"] = "A−"
+    if g_total is not None and g_total < 150:
+        caps["G below 150"] = "B+"
+    if 30 <= b.get("trades",0) < 100:
+        caps["fewer than 100"] = "A−"
+    for code in f["unknown"]:
+        if code in ("F6","F7"):
+            caps[code+" unverified"] = "A−"
+    for code in f["failed"]:
+        caps[code+" failed"] = "C" if code=="F1" else "B"
+    if any(not r["passed"] for r in f["margins"]):
+        caps["projected margin above equity"] = "C"
+    for k in ("dsr","pbo"):
+        if b.get(k) is None:
+            caps[k+" missing"] = "B+"
+    if g["budget_pct"] == 0:
+        caps["no budget"] = "B+"
+    elif g["limit_verified"] is not True:
+        caps["limit unverified" if g["limit_verified"] is None else "limit failed"] = "B+"
+    if g["breach"]:
+        caps["budget breach"] = "B"
+    if frozen is False:
+        caps["not frozen"] = "B"
+    if b.get("pbo",0) >= .5:
         caps["PBO >= 50%"] = "B"
-    if m.get("trials_k") and samples_constant(m):
-        notes.append("No dispersion across trial Sharpes. Check trial coverage.")
-    if (m.get("dsr") or 0) >= .975 and (m.get("pbo") or 0) >= .4:
-        notes.append("High DSR and elevated PBO. Review trial dependence and selection.")
-    if m["max_drawdown_pct"] == 0 and m["drawdown_duration_months"] > 0:
-        notes.append("Positive underwater duration with zero drawdown.")
-    if m["max_drawdown_pct"] < abs(m["worst_month_pct"]):
-        notes.append("Check drawdown and monthly return conventions.")
-    if m["sortino"] < m["sharpe"] or m["sharpe"] > 3:
-        notes.append("Review risk-adjusted return inputs.")
-    if m.get("t_stat") is not None and m["sharpe"]:
-        ratio = abs(m["t_stat"]/m["sharpe"])/math.sqrt(m["backtest_years"])
-        if not .5 <= ratio <= 2:
-            notes.append("Check t-statistic annualization.")
-    if m.get("mc_margin_rate") is not None and m["mc_margin_rate"]>0:
-        notes.append("Simulated equity fell below the supplied maintenance threshold.")
-    if ex.get(keys[0]) is False or (m.get("mc_ruin_rate") or 0) >= .05:
-        caps["capital risk"] = "C"
-    if abs(unreconciled_pnl) > .01:
-        notes.append("Reconcile trade P&L and change in equity.")
-    raw = grade(total)
-    grades = [g for _,g in GRADES]
-    final = max([raw,*caps.values()],key=grades.index)
-    evidence = ["dsr","pbo","sqn","trials_k","wfe","walk_forward_positive_ratio",
-                "param_sensitivity","cost_stress","regimes","robust_without_top3",
-                "mc_dd95_pct","mc_dd99_pct","mc_loss_rate","mc_ruin_rate","mc_margin_rate"]
-    count = COVERAGE_ITEMS + (5 if report["target_stress"] else 0)
-    confidence = (30*sum(m.get(k) is not None for k in evidence)/len(evidence)
-                  + 10*(count-len(report["missing"]))/count
-                  + 20*sum(ex.get(k) is not None for k in keys)/len(keys)
-                  + 10*m["params_frozen"] + min(10,m["trades"]/10)
-                  + {"historical":5,"untouched":15,"forward":20}[m["validation"]])
-    failed = [k for k in keys if ex.get(k) is False]
-    ready = ("failed" if failed else "incomplete" if missing or caps or notes or
-             m["validation"]!="forward" else "checks complete")
-    weakest = min(layers,key=lambda l:layers[l]/LAYER_MAX[l])
-    return dict(status="scored",version=VERSION,name=m.get("name"),total=total,
-                raw_grade=raw,grade=final,confidence=round(confidence,1),readiness=ready,
-                caps=caps,notes=notes,missing=missing,failed=failed,weakest=weakest,
-                weakest_item=labels[min(ratios,key=ratios.get)],layers=layers,scores=scores,
-                labels=labels, resilience=report)
+    if b.get("mc_ruin_rate",0) >= .05:
+        caps["ruin >= 5%"] = "C"
+    if g["current_outside"]:
+        caps["volatility outside tested range"] = "B"
+    for stage, s in b["stages"].items():
+        if s["eligible"]:
+            if s["net"] <= 0:
+                caps[stage+" nonpositive"] = "B"
+            elif s["pf"] is not None and s["pf"] < 1.1:
+                caps[stage+" low PF"] = "B+"
+    for k, pairs in (("max_risk_pct", [(3,"B+"), (5,"B"), (10,"C"), (20,"D")]),
+                     ("max_stress_dd", [(25,"B"), (40,"C"), (60,"D")])):
+        for threshold, ceiling in pairs:
+            if g[k] > threshold:
+                caps[f"{k} > {threshold}%"] = ceiling
+    return caps
+
+
+def decision(status, total, final, caps, phase, failed, notes):
+    reasons = list(caps)+list(notes)+list(failed)
+    if phase != "forward":
+        reasons.append("forward validation required")
+    if status != "scored":
+        reasons.append(status)
+    else:
+        if total < 850:
+            reasons.append("below 850")
+        if ORDER.index(final)>2:
+            reasons.append("below A−")
+    if status == "veto" or failed:
+        return "not_ready", reasons
+    return ("insufficient_evidence" if reasons else "manual_review"), reasons
+
+
+def comparison_key(m):
+    fields = [k for k in CONTEXT if k not in ("strategy_id","params_id","frozen_at","source")]
+    settings = {k:m.get(k) for k in fields+["version","assets","extra","regimes","simulation","portfolio"]}
+    settings.update(funding_line=m.get("funding_line"),weights=POINTS, bars=digest(m["bars"]), risk={k:v for k,v in
+                    m.get("risk_control",{}).items() if k not in ("limit_source","limit_verified")})
+    return digest(settings)
+
+
+def compare(a, b):
+    why = []
+    if a.get("version") != VERSION or b.get("version") != VERSION:
+        why.append("version")
+    if any(x.get("summary",{}).get("max_score") != 1000 or x.get("schema_version") != 4 for x in (a,b)):
+        why.append("schema or denominator")
+    if any(x.get("status") != "scored" for x in (a,b)):
+        why.append("no official score")
+    if not a.get("comparison_key") or a.get("comparison_key") != b.get("comparison_key"):
+        why.append("different scope, account, cost, market or rules")
+    return dict(comparable=False, reasons=why) if why else dict(comparable=True, delta=b["total"]-a["total"])
+
+
+def score(settings):
+    m = normalize(settings)
+    required = AUDIT + ["validation","base_shortfall"] + [k for k in CONTEXT if k not in ("fill_details","frozen_at")]
+    if m.get("params_frozen"):
+        required.append("frozen_at")
+    if m.get("fill_rule") == "mixed_next_bar":
+        required.append("fill_details")
+    missing = [k for k in required if m.get(k) is None]
+    if m.get("first_shortfall_at") and m.get("start") and m.get("end"):
+        if not m["start"] <= m["first_shortfall_at"][:10] <= m["end"]:
+            raise ValueError("baseline shortfall time outside account period")
+    if m.get("first_shortfall_at") and not m.get("base_shortfall"):
+        raise ValueError("base_shortfall contradicts timestamp")
+    if not m["assets"]:
+        missing.append("assets")
+    veto = [k for k in ("costs_included","lookahead_checked","has_oos","rules_clear") if m.get(k) is False]
+    if m.get("known_bias"):
+        veto.append("known_bias")
+    if m.get("fill_rule") == "same_close":
+        veto.append("same_close")
+    if m.get("validation") == "none":
+        veto.append("no validation")
+    notes = list(m.get("warnings",[]))
+    b = baseline(m, missing, veto, notes)
+    f = execution(m, missing)
+    g = assess(m,b,missing,veto)
+    for k, test in (("trades",lambda x:x<30),("backtest_years",lambda x:x<1),
+                    ("profit_factor",lambda x:x<1.1),("expectancy_r",lambda x:x<=0),
+                    ("max_drawdown_pct",lambda x:x>50)):
+        if b.get(k) is None:
+            missing.append(k)
+        elif test(b[k]) and not (k in ("profit_factor","expectancy_r") and
+                                 not b.get("reconciliation",{}).get("reconciled")):
+            veto.append(k)
+    if b.get("mc_margin_rate",0)>0:
+        notes.append("simulated maintenance shortfall")
+    if b.get("dsr",0)>=.975 and b.get("pbo",0)>=.4:
+        notes.append("selection evidence conflict")
+    if g["limit_verified"] is False:
+        notes.append("limit check failed")
+    raw_g = [dict(budget=g["budget_pct"],verified=g["limit_verified"],max_pct=g["max_risk_pct"],
+                  p95_pct=g["baseline_risk"].get("p95_pct")), g["selected"], g["selected"], g["worst_g4"], g["drift"]]
+    items, scores = {}, {}
+    for code, maximum in POINTS.items():
+        key = NAMES[code]
+        if code.startswith("G"):
+            raw, points, origin = raw_g[int(code[1])-1], g["scores"][code], "resilience"
+        elif code.startswith("F"):
+            raw = f["values"][code]
+            points, origin = maximum*int(raw is True), "execution"
+        else:
+            raw, points, origin = b.get(key), contribution(code,b), "baseline"
+        state = "unknown" if raw is None or points is None else "verified"
+        if points is None:
+            if b.get("net",1)<=0 and code in ("D4","E3","E4","G2","G4"):
+                state = "not_applicable"
+            else:
+                missing.append(code+" "+key)
+        if code in f["unknown"] or (code=="G1" and g["budget_pct"] and g["limit_verified"] is None):
+            state = "partial"
+        if code in f["failed"]:
+            state = "failed"
+        items[code] = dict(rule=code, field=key, raw=raw, points=points, maximum=maximum,
+                           unit=UNITS.get(code,"check" if code.startswith("F") else "see resilience"),
+                           state=state, source=origin)
+        scores[code] = points
+    layers = {}
+    for l in LAYER_MAX:
+        values = [v for k,v in scores.items() if k[0]==l]
+        layers[l] = math.fsum(values) if None not in values else None
+    status = "veto" if veto else "incomplete" if missing else "scored"
+    caps = limits(b,g,f,m.get("params_frozen"),layers["G"])
+    total = raw_grade = final = percent = None
+    if status == "scored":
+        total = math.fsum(scores.values())
+        percent = total/10
+        raw_grade = grade(total)
+        final = max([raw_grade,*caps.values()], key=ORDER.index)
+    coverage = dict(statistics=30*sum(b.get(k) is not None for k in EVIDENCE)/len(EVIDENCE),
+                    stress=10*g["complete"]/g["required"], execution=20*(7-len(f["unknown"]))/7,
+                    frozen=10*int(m.get("params_frozen") is True), sample=min(10,b.get("trades",0)/10),
+                    validation={"historical":5,"untouched":15,"forward":20}[b["phase"]]
+                    if m.get("validation") not in (None,"none") else 0)
+    confidence = round(math.fsum(coverage.values()),1)
+    decision_code, reasons = decision(status,total,final,caps,b["phase"],f["failed"],notes)
+    if g["limit_verified"] is False:
+        decision_code = "not_ready"
+    summary = dict(overall_score=total,max_score=1000,score_percent=percent,raw_grade=raw_grade,
+                   quality_grade=final,caps=caps,confidence=confidence,validation=b["phase"],
+                   execution=f["state"],resilience=layers["G"],live_decision=decision_code,
+                   review_reasons=list(dict.fromkeys(reasons+veto+missing)))
+    return dict(version=VERSION,schema_version=4,name=m.get("name"),status=status,summary=summary,total=total,
+                raw_grade=raw_grade,grade=final,confidence=confidence,coverage=coverage,
+                caps=caps,notes=notes,missing=sorted(set(missing)),veto=sorted(set(veto)),items=items,
+                layers=layers,scores=scores,baseline=b,execution=f,resilience=g,
+                context={k:m.get(k) for k in CONTEXT + AUDIT + ["assets","funding_line","regimes","risk_control"]},comparison_key=comparison_key(m))

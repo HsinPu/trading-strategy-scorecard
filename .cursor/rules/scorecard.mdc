@@ -1,17 +1,7 @@
 ---
-description: Trading Strategy Scorecard v3.4.0 usage under AGENTS.md
+description: Trading Strategy Scorecard v4.0.0
 globs:
 alwaysApply: true
 ---
 
-Read and follow `AGENTS.md` at the repository root before doing anything in this repo.
-
-The CLI is the scoring authority — `python -X utf8 skill/scripts/scorecard.py <settings.json> --json`. Add `--equity/--trades/--candidates/--folds/--stress/--scenarios` CSVs when available. Read `skill/references/scorecard.md` for contracts, profiles and columns. Start from `skill/templates/metrics-template.json`. Confirm `costs_included`, `fill_rule`, `lookahead_checked`, `has_oos`, `params_frozen`, `rules_clear`, `known_bias` and the profile's execution checks with the user — never assume true. Report quality, raw grade and caps, confidence, readiness, seven layers, weakest items, missing/failed checks and warnings. End each review with the overall score out of 100 and the live decision from the CLI summary. Never authorize trades, size orders or promise profits.
-
-For layer G, report both first drawdown crossings and each volatility multiple above the risk limit. Identify missing capital marks and any required revalidation.
-
-Check volatility evidence at levels 1.5, 2, 3, 5 and 10. Report missing leverage observations and explain any F1 margin override. Distinguish assumed margin rates from observed capital shortfalls.
-
-For new studies use scripts/adaptive.py from skill/ on original session ranges. Freeze factors before the current range enters its group. Replay each level in the source engine with the matching plan_id, then supply --scenarios and --volatility-plan. Report actual factors, warmup counts and range_limit separately from level labels. Identify untagged controls as fixed. Keep synthetic fixtures separate from research evidence.
-
-For point targets, build a separate target.py plan from the last five completed sessions across groups. Match the original timeline and ranges. Replay each path and verify both directions at bar closes across sessions. Pair --target-plan with --target-runs using the target plan_id. Report target_stress, including missing evidence and first crossings in points. Keep the synthetic price anchor distinct from capital. Never fall back to a narrower score after a veto.
+Follow AGENTS.md and skill/SKILL.md. Reconcile before scoring. Require all adaptive, target and execution evidence. Report both scales, grade limits, confidence, risk and the review decision. Preserve verified items when no total is available.

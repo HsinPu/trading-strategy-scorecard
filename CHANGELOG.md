@@ -1,5 +1,12 @@
 # Changelog · 版本紀錄
 
+## v4.0.0
+
+- Breaking input and output change. Use [v4 evidence](skill/references/scorecard.md) and a complete manifest. Preserve old results with their original release.
+- 33 items, 1,000 points, nine grades and independent coverage. Missing mandatory evidence and actual funding vetoes preserve verified components. Compare scoped results only.
+- 兩組波動各 55 分。新增百分比換算、組合逐商品與聯合壓測、雙向驗證、分階段樣本及資金對帳。高分仍須通過送審條件。
+- [English](README.md) · [繁體中文](README.zh-TW.md)
+
 ## v3.4.0
 
 [English guide](README.md) · [繁體中文說明](README.zh-TW.md) · [Changes since 3.3.0](https://github.com/HsinPu/trading-strategy-scorecard/compare/v3.3.0...v3.4.0)

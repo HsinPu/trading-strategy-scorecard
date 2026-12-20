@@ -1,33 +1,15 @@
-"""Layer G. Pure policy on trade evidence and external engine reruns."""
+"""Per-run evidence, independent trade gates and fixed-capital risk."""
 import math
 from statistics import median
-from target import validate_batch
-from adaptive import GRID, describe, validate_plan
-from margin import EXPOSURES, check_exposures, margin_screen, validate_margin
+
+from adaptive import GRID
+from inputs import instant, require, number, label, boolean, unique, utc
+from replays import manifest
 
 LABELS = ("initial_risk_limit", "volatility_adaptation", "reverse_stress",
           "gap_and_execution", "risk_drift")
-FIELDS = ("budget_pct", "limit_verified", "p95_pct", "max_pct",
-          "early_median_pct", "recent_median_pct", "current_multiple", "scenarios")
-COLUMNS = ("kind", "multiple", "drawdown_pct", "net", "trades", "max_risk_pct",
-           "capital_shortfall")
-DD_LIMITS = (10, 20, 30, 30, 30)
+DD_LIMITS = (10, 15, 20, 25, 30)
 CAPITAL_DD = "drawdown_capital_pct"
-COVERAGE_ITEMS = 6 + len(GRID) + 2 + 1 + len(GRID)
-
-
-def validate_capital_dd(capital):
-    if capital is None:
-        return
-    if not finite(capital) or capital < 0:
-        raise ValueError("drawdown_capital_pct must be finite and nonnegative")
-
-
-def check_drawdowns(peak, capital):
-    # Compare the two maxima only for scoreable cases, after the insolvency veto.
-    if capital is not None and ((peak == 0) != (capital == 0) or capital + 1e-9 < peak):
-        raise ValueError("capital drawdown inconsistent with peak drawdown")
-
 
 def first_hits(path):
     return {str(d): next((x for x, dd in path if dd is not None and dd >= d), None)
@@ -66,308 +48,238 @@ def finite(v):
     return type(v) in (int, float) and math.isfinite(v)
 
 
-def validate_risk(r):
-    if r is None:
-        return
-    if not isinstance(r, dict) or set(r).difference(FIELDS, (CAPITAL_DD, "margin_stress", "volatility_plan", "target_plan", "target_runs")):
-        raise ValueError("risk_control must be an object with supported keys")
-    validate_capital_dd(r.get(CAPITAL_DD))
-    validate_margin(r.get("margin_stress"), finite)
-    for k in FIELDS:
-        v = r.get(k)
-        if v is None or k == "scenarios":
+def clip(x):
+    return max(0, min(1, x))
+
+
+def path_stats(path, capital):
+    peak = capital
+    dd = cash = 0
+    first = None
+    hits = {k: {} for k in ("peak", "capital")}
+    for at, value in path:
+        peak = max(peak, value)
+        a, b = (peak-value)*100/peak, (peak-value)*100/capital
+        dd, cash = max(dd, a), max(cash, b)
+        for key, observed in (("peak", a), ("capital", b)):
+            for d in (10, 20, 30):
+                if observed >= d:
+                    hits[key].setdefault(str(d), at)
+        if value <= 0 and first is None:
+            first = at
+    return dict(drawdown_pct=dd, drawdown_capital_pct=cash, worst=max(dd, cash),
+                first_hits=hits, insolvency=first)
+
+
+def funding_event(path, line, reported=None):
+    for when, equity in path:
+        if equity <= 0 or (line is not None and equity < line) or when == reported:
+            return dict(at=when, equity=equity, line=line,
+                        deficit=max(0,line-equity) if line is not None else None)
+    if reported:
+        return dict(at=reported, equity=None, line=line, deficit=None)
+    return None
+
+
+def replay(row, task, m, missing, veto):
+    rid = task["run_id"]
+    issues = []
+    for field in ("plan_id", "market_id", "symbols", "level", "kind"):
+        if field not in row:
+            issues.append(field)
+        else:
+            require(row[field] == task[field], f"{rid}: mismatched {field}")
+    if "source" not in row:
+        issues.append("source")
+    for s, d in task["directions"].items():
+        for side in ("up", "down"):
+            if not d[side]:
+                issues.append(s+" "+side)
+    if task["kind"] in ("gap", "execution") and row.get("shock", 0) <= 0:
+        issues.append("no effective shock")
+    if "shortfall" not in row:
+        issues.append("funding")
+    if row.get("shortfall"):
+        veto.append("capital shortfall "+rid)
+        if not row.get("first_shortfall_at"):
+            issues.append("first_shortfall_at")
+    if row.get("first_shortfall_at"):
+        require(row.get("shortfall") is True, rid+" contradictory shortfall")
+        require(m["start"] <= row["first_shortfall_at"][:10] <= m["end"], rid+" funding time")
+    out = dict(task, source=row.get("source"), issues=issues, shortfall=row.get("shortfall"),
+               first_shortfall_at=row.get("first_shortfall_at"), shock=row.get("shock"))
+    path = row.get("path", [])
+    require(isinstance(path, list), rid+" path")
+    capital = m["capital"]
+    if path:
+        path = [(utc(at), number(e, rid+" equity")) for at, e in path]
+        require(all(a[0] < b[0] for a, b in zip(path, path[1:])), rid+" path order")
+        require(m["start"] <= path[0][0][:10] and path[-1][0][:10] <= m["end"], rid+" period")
+        out.update(path_stats(path, capital), net=path[-1][1]-capital)
+        out["funding_event"] = funding_event(path, m.get("funding_line"), out["first_shortfall_at"])
+        if out["funding_event"]:
+            out["shortfall"] = True
+            out["first_shortfall_at"] = out["funding_event"]["at"]
+            veto.append("capital shortfall "+rid)
+        if out["insolvency"]:
+            veto.append("equity depleted "+rid)
+        if path[-1][0][:10] != m["end"] or path[0][0][:10] != m["start"]:
+            issues.append("path coverage")
+    else:
+        issues.append("drawdown path")
+    if "fills" in row:
+        require(isinstance(row["fills"], list), rid+" fills")
+        fills = unique([[label(i, "fill id"), utc(t), number(p, "fill net"), number(r, "risk", 0),
+                         number(f, "fees", 0)] for i,t,p,r,f in row["fills"]], lambda x: x[0])
+        require(all(m["start"] <= x[1][:10] <= m["end"] and x[3] > 0 for x in fills), rid+" fill")
+        net = math.fsum(x[2] for x in fills)
+        out.update(trades=len(fills), max_risk_pct=100*max((x[3] for x in fills), default=0)/capital,
+                   closed_net=net, fees=math.fsum(x[4] for x in fills))
+        if "open_change" not in row:
+            issues.append("open_change")
+        elif path:
+            out["difference"] = out["net"]-net-row["open_change"]
+            if abs(out["difference"]) > m["unit"]:
+                issues.append("reconciliation")
+    else:
+        issues.append("fills")
+    missing.extend(rid+" "+i for i in issues)
+    if out.get("insolvency") or out.get("shortfall"):
+        issues.append("capital stop")
+    return out
+
+
+def stage_points(run, baseline, minimum, limit, history, threshold):
+    thin = run["trades"] < minimum
+    over = run["max_risk_pct"] > limit if limit is not None else None
+    retention = clip(run["net"]/baseline) if baseline is not None and baseline > 0 else None
+    g2 = None if retention is None or over is None else 0 if thin or over else 5*retention
+    g3 = None if history is None else (0 if thin else
+          4*clip(1-run["worst"]/threshold)+2*clip(1-history/threshold))
+    return dict(thin=thin, over_limit=over, retention=retention, along_path=history, threshold=threshold,
+                G2=g2, G3=g3, combined=g2+g3 if None not in (g2,g3) else None)
+
+
+def aggregate(rows, n, baseline, dd, risk, budget, verified):
+    minimum = max(30, (n+4)//5)
+    limit = min(3, budget) if budget is not None else None
+    peak = max([risk.get("max_pct", 0)] + [r.get("max_risk_pct", 0) for r in rows])
+    breach = budget is not None and 0 < budget < peak
+    g1 = None
+    if breach or budget == 0:
+        g1 = 0
+    elif budget and risk.get("p95_pct") is not None and all("max_risk_pct" in r for r in rows):
+        g1 = (15*(verified is True)+10*(risk["p95_pct"] <= 2)+10*(peak <= 3)+5*(budget <= 3))
+    if budget == 0:
+        limit = 3
+    early, recent = risk.get("early_median_pct"), risk.get("recent_median_pct")
+    drift = recent/early if early and recent is not None else None
+    g5 = 20*clip(2*(2-drift)) if drift is not None else None
+    histories, levels, chosen, crossings = {}, {}, [], {}
+    g4 = {"gap": [], "execution": []}
+    for row in sorted(rows, key=lambda r: (r["kind"], r["level"], r["run_id"])):
+        kind, level = row["kind"], row["level"]
+        if kind in g4:
+            if not row["issues"] and baseline is not None and baseline > 0:
+                row["thin"] = row["trades"] < minimum
+                row["G4"] = (0 if row["thin"] else
+                             15*clip(row["net"]/baseline)*clip(1-row["drawdown_pct"]/25))
+                g4[kind].append(row)
+            else:
+                g4[kind].append(None)
             continue
-        if k == "limit_verified":
-            if type(v) is not bool:
-                raise ValueError("limit_verified expects boolean or null")
-        elif not finite(v) or v <= 0:
-            raise ValueError(f"{k} must be positive and finite")
-    for k in ("p95_pct", "early_median_pct", "recent_median_pct"):
-        if (r.get(k) or 0) > (r.get("max_pct") or math.inf):
-            raise ValueError(f"{k} exceeds max_pct")
-    scenarios = r.get("scenarios")
-    if scenarios is None:
-        scenarios = []
-    if not isinstance(scenarios, list):
-        raise ValueError("scenarios expects a list")
-    seen = set()
-    for row in scenarios:
-        if not isinstance(row, dict) or set(row) - {CAPITAL_DD, *EXPOSURES, "plan_id"} != set(COLUMNS):
-            raise ValueError(f"scenario requires {COLUMNS}")
-        if row["kind"] not in ("volatility", "gap", "execution"):
-            raise ValueError("unknown scenario kind")
-        if any(not finite(row[k]) for k in COLUMNS[1:-1]):
-            raise ValueError("scenario requires finite numbers")
-        validate_capital_dd(row.get(CAPITAL_DD))
-        key = row["kind"], row["multiple"]
-        if key in seen or row["multiple"] <= 1:
-            raise ValueError("use distinct (kind, multiple) with multiple > 1")
-        seen.add(key)
-        check_result(row)
-
-    validate_plan(r.get("volatility_plan"), scenarios)
-    validate_batch(r.get("target_plan"), r.get("target_runs"), r.get("volatility_plan"))
-    for row in r.get("target_runs") or []:
-        if not all(finite(row[k]) for k in ("drawdown_pct", CAPITAL_DD, "max_risk_pct", "net")):
-            raise ValueError("target rerun requires both drawdowns, risk and net")
-        validate_capital_dd(row[CAPITAL_DD])
-        check_result(row)
-        if row["trades"] == 0 and row[CAPITAL_DD]:
-            raise ValueError("capital drawdown without target trades")
-
-
-def check_result(row):
-    if type(row["capital_shortfall"]) is not bool:
-        raise ValueError("capital_shortfall must be boolean")
-    n = row["trades"]
-    if type(n) is not int or n < 0 or min(row["drawdown_pct"], row["max_risk_pct"]) < 0:
-        raise ValueError("invalid scenario count, drawdown or risk")
-    if (n == 0 and (row["net"] or row["max_risk_pct"] or row["drawdown_pct"])) or (
-            n > 0 and row["max_risk_pct"] == 0):
-        raise ValueError("scenario inconsistent with trade count")
-    check_exposures(row, finite, active=n > 0)
-    if row["net"] < 0 and not row["drawdown_pct"]:
-        raise ValueError("loss with zero drawdown")
-
-
-def shortfalls(m):
-    rows = (m.get("risk_control") or {}).get("scenarios") or []
-    failures = [f"{s['kind']}@{s['multiple']:g}x" for s in rows
-            if s["capital_shortfall"] or s["drawdown_pct"] >= 100]
-    for s in (m.get("risk_control") or {}).get("target_runs") or []:
-        if s["capital_shortfall"] or s["drawdown_pct"] >= 100:
-            failures.append(f"target@{s['target_points']:g}pt")
-    return failures
-
-
-def target_assessment(m, r, limit, margin, caps, notes, missing):
-    plan = r.get("target_plan")
-    if plan is None:
-        return None
-    levels = plan["targets"]
-    grid = {s["target_points"]: s for s in r["target_runs"]}
-    active = [t for t in levels if t in grid and grid[t]["trades"]]
-    # Zero labels the baseline here. Levels are absolute points, never multipliers.
-    peak = [(0, m["max_drawdown_pct"])] + [(t, grid[t]["drawdown_pct"]) for t in active]
-    cash = [(0, r.get(CAPITAL_DD))] + [(t, grid[t].get(CAPITAL_DD)) for t in active]
-    first = first_hits(peak)
-    first_cash = first_hits(cash)
-    risk_pass, dd_pass, observations, over_limit = [], [], [], []
-    complete = r.get(CAPITAL_DD) is not None
-    ready = [item for item in plan["sessions"] if item["status"] == "ready"]
-    projected, no_leverage = [], []
-    for i, (t, threshold) in enumerate(zip(levels, DD_LIMITS)):
-        s = grid.get(t)
-        factors = [item["factors"][i] for item in ready]
-        item = dict(target_points=t, minimum=min(factors), median=median(factors),
-                    maximum=max(factors), threshold_pct=threshold)
-        observations.append(item)
-        issues = item["issues"] = []
-        if not s:
-            missing.append(f"target@{t:g}pt")
-            issues.append("missing")
-            complete = False
-            if margin:
-                no_leverage.append(t)
+        key = (kind, tuple(row["symbols"]))
+        past = histories.get(key, dd)
+        worst = row.get("worst")
+        history = None if None in (past, worst) else max(past, worst)
+        histories[key] = history
+        crossing = crossings.setdefault(str(key), {"peak": [], "capital": []})
+        for name, field in (("peak", "drawdown_pct"), ("capital", CAPITAL_DD)):
+            crossing[name].append((row["run_id"], row.get(field)))
+        if kind == "adaptive" and level not in GRID:
             continue
-        item.update({k: v for k, v in s.items() if k != "plan_id"})
-        if not s["up_moves"]:
-            issues.append("up_unreached")
-        if not s["down_moves"]:
-            issues.append("down_unreached")
-        if not s["trades"]:
-            issues.append("inactive")
-        elif 5 * s["trades"] < m["trades"]:
-            issues.append("low_participation")
-        observed = not issues
-        complete = complete and observed
-        if s["net"] <= 0:
-            issues.append("nonpositive_net")
-        if s["max_risk_pct"] > limit:
-            issues.append("risk_limit")
-            over_limit.append(t)
-        if observed and s["net"] > 0 and s["max_risk_pct"] <= limit:
-            risk_pass.append(t)
-        if max(s["drawdown_pct"], s[CAPITAL_DD]) >= threshold:
-            issues.append("drawdown_limit")
-        if complete and all(h[str(threshold)] is None or h[str(threshold)] > t
-                            for h in (first, first_cash)):
-            dd_pass.append(t)
-        for bound, grade in ((25, "B"), (40, "C"), (60, "D")):
-            if max(s["drawdown_pct"], s[CAPITAL_DD]) > bound:
-                caps[f"target drawdown > {bound}%"] = grade
-        if margin:
-            if not s["trades"] or s.get("entry_leverage") is None:
-                no_leverage.append(t)
-            elif margin["initial_rate_pct"] is not None:
-                entry = s["entry_leverage"] * margin["initial_rate_pct"]
-                held = s["holding_leverage"] * margin["maintenance_rate_pct"]
-                if not all(map(finite, (entry, held))):
-                    raise ValueError("target margin utilization overflow")
-                item.update(initial_pct=entry, maintenance_pct=held)
-                if max(entry, held) > 100 + 1e-9:
-                    projected.append(t)
-                    issues.append("projected_margin")
-    if margin:
-        margin["target_over_capacity"] = projected
-        margin["target_missing"] = no_leverage
-        if projected:
-            margin["passed"] = False
-            caps["projected target margin exceeds equity"] = "C"
-            notes.append(f"Projected margin above equity at point targets {projected}.")
-        if no_leverage:
-            caps["target margin stress incomplete"] = "B+"
-            notes.append(f"Missing target margin evidence at {no_leverage}.")
-            if margin["passed"] is True:
-                margin["passed"] = None
-    if not complete:
-        caps["target evidence incomplete"] = "B+"
-        notes.append("Target evidence incomplete. Check both directions and participation.")
-    if len(risk_pass) < len(levels) or len(dd_pass) < len(levels):
-        notes.append("Target stress checkpoints failed. Review the point targets separately.")
-    return dict(plan_id=plan["plan_id"], anchor=plan["anchor"], method=plan["method"],
-                targets=levels, warmup=sum(x["status"] == "warmup" for x in plan["sessions"]),
-                flat=sum(x["status"] == "flat" for x in plan["sessions"]),
-                calibrated=len(ready), observations=observations,
-                g2_pass=risk_pass, g3_pass=dd_pass, over_limit=over_limit,
-                first_hit_points=first, first_capital_hit_points=first_cash)
+        i = GRID.index(level) if kind == "adaptive" else level-1
+        bucket = levels.setdefault((kind, i), [])
+        if not row["issues"]:
+            row.update(stage_points(row, baseline, minimum, limit, history, DD_LIMITS[i]))
+        bucket.append(row)
+    for (kind, i), group in sorted(levels.items()):
+        if any(r.get("combined") is None for r in group):
+            continue
+        winner = min(group, key=lambda r: (r["combined"], r["run_id"]))
+        chosen.append(dict(kind=kind, index=i+1, run_id=winner["run_id"], G2=winner["G2"], G3=winner["G3"],
+                           ties=[r["run_id"] for r in group if r["combined"] == winner["combined"]]))
+    for values in crossings.values():
+        for k, v in values.items():
+            values[k] = first_hits(v)
+    worst_g4 = {k: min(v, key=lambda r: (r["G4"], r["run_id"]))["run_id"]
+                for k, v in g4.items() if v and all(v)}
+    scores = dict(G1=g1, G2=None, G3=None, G4=None, G5=g5)
+    if len(chosen) == 10:
+        for k in ("G2", "G3"):
+            scores[k] = math.fsum(r[k] for r in chosen)
+    elif len(levels)==10 and all(len(v)==1 and v[0].get("G3") is not None for v in levels.values()):
+        scores["G3"] = math.fsum(v[0]["G3"] for v in levels.values())
+    if len(worst_g4) == 2:
+        scores["G4"] = math.fsum(min(r["G4"] for r in v) for v in g4.values())
+    return dict(scores=scores, runs=rows, selected=chosen, worst_g4=worst_g4, minimum=minimum,
+                max_risk_pct=peak, max_stress_dd=max(
+                    (r.get("drawdown_pct" if r["kind"] in ("gap","execution") else "worst", 0)
+                     for r in rows), default=0),
+                drift=drift, breach=breach, budget_pct=budget, limit_pct=limit, limit_verified=verified,
+                first_crossings=crossings, baseline_risk=risk)
 
 
-def assess(m):
-    r = m.get("risk_control") or {}
-    scenarios = r.get("scenarios") or []
-    check_drawdowns(m["max_drawdown_pct"], r.get(CAPITAL_DD))
-    targets = r.get("target_runs") or []
-    for s in scenarios + targets:
-        check_drawdowns(s["drawdown_pct"], s.get(CAPITAL_DD))
-    grid = {s["multiple"]: s for s in scenarios if s["kind"] == "volatility"}
-    missing, notes, caps = [], [], {}
-    for k in FIELDS[:6]:
-        if r.get(k) is None:
-            missing.append("risk_control." + k)
-    for x in GRID:
-        if x not in grid:
-            missing.append(f"volatility@{x}x")
-    # A zero-trade run shows no exposure but cannot establish resilience.
-    active = sorted(x for x, s in grid.items() if s["trades"])
-    inactive = [f"{s['kind']}@{s['multiple']:g}x" for s in scenarios if not s["trades"]]
-    if inactive:
-        notes.append("No trades in stress tests: " + ", ".join(inactive))
-    thin = [f"{s['kind']}@{s['multiple']:g}x" for s in scenarios
-            if 0 < 5 * s["trades"] < m["trades"]]
-    if thin:
-        notes.append("Below 20% of baseline trade count: " + ", ".join(thin))
-    adverse = [f"{s['kind']}@{s['multiple']:g}x" for s in scenarios if s["trades"] and
-               (s["net"] <= 0 or (max(s["drawdown_pct"], s.get(CAPITAL_DD) or 0) > 30
-                if s["kind"] == "volatility" else s["drawdown_pct"] > 25))]
-    if adverse:
-        notes.append("Nonpositive net or excessive stress drawdown: " + ", ".join(adverse))
-    budget = r.get("budget_pct")
-    peak = max([r.get("max_pct") or 0] + [s["max_risk_pct"] for s in scenarios + targets])
-    breach = bool(budget and peak > budget)
-    if not r.get("limit_verified"):
-        caps["risk limit unverified"] = "B+"
-    if peak > 3:
-        caps["peak risk > 3%"] = "B+"
-    if peak > 5 or breach:
-        caps["risk over budget or 5%"] = "B"
-    if peak > 10:
-        caps["peak risk > 10%"] = "C"
-    if peak > 20:
-        caps["peak risk > 20%"] = "D"
-    if breach:
-        notes.append("Observed initial risk exceeds the declared budget. Recheck the limit.")
-    g1 = 0
-    if budget and r.get("max_pct") and r.get("p95_pct") and not breach:
-        g1 = (int(r.get("limit_verified") is True) + int(r["p95_pct"] <= 2)
-              + int(peak <= 3) + int(budget <= 3)) / 4
-
-    def profitable(s):
-        return int(5 * s["trades"] >= m["trades"] and s["net"] > 0)
-
-    # G2 scores each core rerun independently. A larger user budget never relaxes 3%.
-    limit = min(3, budget) if budget is not None else 3
-    over = sorted(x for x in active if grid[x]["max_risk_pct"] > limit)
-    if over:
-        notes.append(f"Initial risk above {limit:g}% at " + ", ".join(f"{x:g}x" for x in over))
-    g2_pass = [x for x in GRID if x in grid and x not in over and profitable(grid[x])]
-    g2 = len(g2_pass) / len(GRID)
-
-    # G3 requires both drawdown series. Preserve the original high-water diagnostics.
-    path = [(1, m["max_drawdown_pct"])] + [(x, grid[x]["drawdown_pct"]) for x in active]
-    cash_path = [(1, r.get(CAPITAL_DD))] + [(x, grid[x].get(CAPITAL_DD)) for x in active]
-    first, cash_first = first_hits(path), first_hits(cash_path)
-    if r.get(CAPITAL_DD) is None:
-        missing.append("risk_control." + CAPITAL_DD)
-    for x in GRID:
-        if grid.get(x, {}).get(CAPITAL_DD) is None:
-            missing.append(f"volatility@{x}x.{CAPITAL_DD}")
-    unknown = [x for x, dd in cash_path if dd is None]
-    if any(x != 1 and x not in GRID for x in unknown):
-        notes.append("Additional volatility observations lack capital drawdown.")
-    g3_pass = []
-    for threshold, stop in zip(DD_LIMITS, GRID):
-        d = str(threshold)
-        complete = all(x in active and 5 * grid[x]["trades"] >= m["trades"]
-                       for x in GRID if x <= stop)
-        below = all(hits[d] is None or hits[d] > stop for hits in (first, cash_first))
-        if complete and below and not any(x <= stop for x in unknown):
-            g3_pass.append(stop)
-    g3 = len(g3_pass) / len(GRID)
-    for x, s in grid.items():
-        worst = max(s["drawdown_pct"], s.get(CAPITAL_DD) or 0)
-        for threshold, grade in ((25, "B"), (40, "C"), (60, "D")):
-            if worst > threshold:
-                caps[f"volatility drawdown > {threshold}%"] = grade
-    margin = margin_screen(m["profile"], r, grid, GRID)
-    if margin:
-        if margin["missing"]:
-            caps["margin stress incomplete"] = "B+"
-            notes.append("Missing margin evidence: " + ", ".join(margin["missing"]))
-        if margin["over_capacity"]:
-            caps["projected margin exceeds equity"] = "C"
-            notes.append("Projected margin above equity at " +
-                         ", ".join(f"{x:g}x" for x in margin["over_capacity"]))
-    point_test = target_assessment(m, r, limit, margin, caps, notes, missing)
-    if point_test is not None:
-        # Each of the two grids receives half of G2 and G3.
-        g2 = (g2 + len(point_test["g2_pass"]) / len(GRID)) / 2
-        g3 = (g3 + len(point_test["g3_pass"]) / len(GRID)) / 2
-    for k in ("gap", "execution"):
-        if not any(s["kind"] == k and s["multiple"] >= 2 for s in scenarios):
-            missing.append(k + "@>=2x")
-
-    def survived(kind):
-        tests = [s for s in scenarios if s["kind"] == kind]
-        return bool(any(s["multiple"] >= 2 for s in tests)
-                    and all(profitable(s) and s["drawdown_pct"] <= 25 for s in tests))
-
-    g4 = (survived("gap") + survived("execution")) / 2
-    early, recent = r.get("early_median_pct"), r.get("recent_median_pct")
-    drift = recent / early if early and recent else None
-    if drift is not None and not math.isfinite(drift):
-        raise ValueError("risk drift overflow")
-    g5 = 0 if drift is None or drift > 2 else .5 if drift > 1.5 else 1
-    if drift is not None and drift > 2:
-        notes.append("Recent median risk exceeds twice the early median. Revalidate exposure.")
-    current = r.get("current_multiple")
-    schedule = describe(r.get("volatility_plan"), active)
-    if any(not group["adaptive"] for group in schedule.get("groups", {}).values()):
-        notes.append("No adaptive observations for at least one session type. Extend the history.")
-    beyond = bool(current and current > schedule["range_limit"])
-    if beyond:
-        notes.append("Current volatility exceeds the active test range. Revalidate.")
-        caps["volatility outside test range"] = "B"
-    if missing:
-        caps["stress evidence incomplete"] = "B+"
-    ratios = dict(G1=g1, G2=g2, G3=g3, G4=g4, G5=g5)
-    report = dict(target_stress=point_test, volatility_schedule=schedule, required_multiples=list(GRID), g2_pass=g2_pass, g3_pass=g3_pass,
-                  margin_stress=margin, first_hit_multiple=first, first_capital_hit_multiple=cash_first,
-                  missing_capital_multiples=unknown, volatility_risk_limit_pct=limit,
-                  volatility_over_limit=over, tested_multiples=sorted(grid),
-                  active_multiples=active, inactive=inactive, low_participation=thin,
-                  adverse=adverse, risk_drift=drift, peak_risk_pct=peak or None,
-                  budget_breached=breach if budget and (r.get("max_pct") or breach) else None,
-                  current_multiple=current, outside_range=beyond if current else None,
-                  revalidation_required=bool(missing or notes or caps), missing=missing)
-    return ratios, report, caps, notes
+def assess(m, base, missing, veto):
+    config = m.get("risk_control", {})
+    status = config.get("budget_status")
+    require(status in (None, "declared", "none"), "budget_status")
+    budget = config.get("budget_pct")
+    if budget is not None:
+        require(number(budget, "budget_pct") > 0 and status == "declared", "budget declaration")
+    if status == "none":
+        budget = 0
+    if budget is None:
+        missing.append("budget evidence")
+    verified = config.get("limit_verified")
+    if verified is not None:
+        boolean(verified, "limit_verified")
+        if not config.get("limit_source"):
+            verified = None
+        else:
+            label(config["limit_source"], "limit_source")
+    current = config.get("current_multiple")
+    if current is None:
+        missing.append("current_multiple")
+    else:
+        number(current, "current_multiple", 0)
+    plan = manifest(m)
+    missing.extend(plan["missing"])
+    supplied = {r["run_id"]: r for r in m["scenarios"]}
+    rows = []
+    for task in plan["tasks"]:
+        rid = task["run_id"]
+        row = supplied.pop(rid, None)
+        if row is None or any(m.get(k) is None for k in ("start", "end", "capital", "unit")):
+            missing.append(rid)
+            rows.append(dict(task, issues=["missing replay"]))
+        else:
+            checked = replay(row, task, m, missing, veto)
+            if not base.get("trades"):
+                checked["issues"].append("baseline trade count")
+            rows.append(checked)
+    require(not supplied, f"unregistered runs {list(supplied)}")
+    result = aggregate(rows, base.get("trades", 0), base.get("net"), base.get("worst"),
+                       base.get("risk_control", {}), budget, verified)
+    if result["drift"] is None:
+        missing.append("risk thirds")
+    if not base.get("trades"):
+        result["minimum"] = None
+    active = [r["level"] for r in rows if r["kind"] == "adaptive" and r.get("trades")]
+    for c in plan["coverage"].values():
+        c["range_limit"] = max((v["minimum"] for v in c["levels"] if v["level"] in active), default=1)
+    bound = min((c["range_limit"] for c in plan["coverage"].values()), default=1)
+    result.update(plan_id=plan["plan_id"], coverage=plan["coverage"], current_multiple=current,
+                  range_limit=bound, current_outside=current is not None and current > bound,
+                  complete=sum(not r["issues"] for r in rows), required=len(rows))
+    return result

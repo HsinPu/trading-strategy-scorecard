@@ -1,130 +1,163 @@
-"""Synthetic checks for the v3.2 five-level volatility rules."""
-import datetime as dt
+import copy
 import json
+import math
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
-from analytics import equity_metrics, scenario_rows
-from scorecard import render, score
+from demo import generate, rerun
+from model import score
+from anchors import ANCHORS
+from model import POINTS, LAYER_MAX, grade, limits, decision, contribution, curve_score, simulation_score
+from scorecard import display, render
+from evidence import cohorts
 
 
-class VolatilityTests(unittest.TestCase):
-    def setUp(self):
-        self.m = json.loads((SKILL / 'templates/metrics-example.json').read_text(encoding='utf8'))
-        self.m.update(max_drawdown_pct=7, validation='forward', trades=150, mc_margin_rate=0,
-                      execution=dict.fromkeys(self.m['execution'], True))
-        self.r = self.m['risk_control']
-        self.r.update(drawdown_capital_pct=8, budget_pct=3)
-        self.rows = self.r['scenarios']
-        for s, d in zip(self.rows, (8, 16, 21, 22, 24)):
-            s.update(drawdown_pct=d, drawdown_capital_pct=d + 1)
+class PolicyTests(unittest.TestCase):
+    def test_exact_weights(self):
+        self.assertEqual(len(POINTS),33)
+        self.assertEqual(sum(POINTS.values()),1000)
+        self.assertEqual(list(LAYER_MAX.values()),[120,180,100,120,180,100,200])
+        for l,weight in LAYER_MAX.items():
+            self.assertEqual(sum(v for k,v in POINTS.items() if k[0]==l),weight)
 
-    def test_complete(self):
-        r = score(self.m)
-        self.assertEqual(r['layers']['G'], 15)
-        self.assertEqual(r['summary']['live_decision'], 'manual_review')
-        self.assertEqual(r['confidence'], 100)
-        self.assertIn('回撤金額占期初本金', render(r))
+    def test_original_curves(self):
+        self.assertEqual(len(ANCHORS),17)
+        self.assertEqual(sum(map(len,ANCHORS.values())),95)
+        for name,curve in ANCHORS.items():
+            code = "E3" if name=="PARAM" else name
+            span = max(y for _,y in curve)
+            cases = curve+[(curve[-1][0]+10,curve[-1][1])]
+            if code!="B3":
+                cases.append((curve[0][0]-10,curve[0][1]))
+            for (x,y),(a,b) in zip(curve,curve[1:]):
+                cases.append(((x+a)/2,(y+b)/2))
+            for x,y in cases:
+                self.assertAlmostEqual(curve_score(code,x),POINTS[code]*y/span)
+        self.assertAlmostEqual(curve_score("A3",1.36),15.1875)
+        self.assertEqual(curve_score("B3",-99),0)
 
-    def test_risk_ceiling(self):
-        self.r['budget_pct'] = 9
-        for x, n in ((3, 3), (3.01, 2.4), (18, 2.4)):
-            self.rows[1]['max_risk_pct'] = x
-            r = score(self.m)
-            self.assertEqual(r['scores']['G2'], n)
-            self.assertEqual(r['resilience']['volatility_over_limit'], [] if x == 3 else [2])
-        self.r['budget_pct'] = 1.6
-        self.assertEqual(score(self.m)['scores']['G2'], 0.6)
+    def test_new_ratios_and_simulation(self):
+        self.assertEqual(contribution("D4",dict(top3=.4)),15)
+        c={"1.5x":dict(pf=1.1,retention=.8),"2x":dict(pf=1.1,retention=.6)}
+        self.assertEqual(contribution("E4",dict(costs=c)),20)
+        c["1.5x"]["pf"]=1.099
+        self.assertEqual(contribution("E4",dict(costs=c)),12)
+        self.assertEqual(contribution("E5",dict(regimes=3/5)),15)
+        self.assertAlmostEqual(simulation_score(dict(mc_dd95_pct=30,mc_dd99_pct=40,
+            mc_loss_rate=.1,mc_ruin_rate=.01,mc_margin_rate=.02)),15.5625)
 
-    def test_profitable_unbounded(self):
-        self.r.update(budget_pct=None, limit_verified=False)
-        for row in self.rows[:5]:
-            row.update(net=100000, max_risk_pct=8)
-        result = score(self.m)
-        self.assertEqual(result['scores']['G2'], 0)
-        self.assertEqual(result['resilience']['volatility_risk_limit_pct'], 3)
-        self.assertIn('B', result['caps'].values())
-        self.assertIsNone(result['resilience']['budget_breached'])
+    def test_grade_boundaries(self):
+        grades=["D","C","C+","B−","B","B+","A−","A","A+"]
+        for i,t in enumerate(range(600,1000,50)):
+            for delta in (-.004,0,.004):
+                self.assertEqual(grade(t+delta),grades[i+int(delta>=0)])
+        self.assertIn("849.996",display(849.996))
+        self.assertEqual(display(864.8),"864.80/1000  86.480/100")
 
-    def test_crossings(self):
-        self.rows[0]['drawdown_capital_pct'] = 10
-        self.rows[1]['drawdown_capital_pct'] = 20
-        self.rows[2]['drawdown_capital_pct'] = 30
-        r = score(self.m)
-        self.assertEqual(r['scores']['G3'], 0)
-        self.assertEqual(r['resilience']['first_capital_hit_multiple'], {'10': 1.5, '20': 2, '30': 3})
-        self.assertEqual(r['resilience']['first_hit_multiple'], {'10': 2, '20': 3, '30': None})
+    def test_36_limits(self):
+        for k,t,cap,relation in [
+            ("max_risk_pct",3,"B+",">"),("max_risk_pct",5,"B",">"),("max_risk_pct",10,"C",">"),
+            ("max_risk_pct",20,"D",">"),("max_stress_dd",25,"B",">"),("max_stress_dd",40,"C",">"),
+            ("max_stress_dd",60,"D",">"),("pbo",.5,"B",">="),("mc_ruin_rate",.05,"C",">="),
+            ("pf",1.1,"B+","<"),("G",150,"B+","<"),("trades",100,"A−","<")]:
+            for d in (-1,0,1):
+                v=t+d*(1 if k=="trades" else .004)
+                b=dict(dsr=1,pbo=0,trades=150,phase="forward",stages={})
+                g=dict(current_outside=False,breach=False,limit_verified=True,budget_pct=2,
+                       max_risk_pct=1,max_stress_dd=10)
+                if k=="pf":
+                    b["stages"]["forward"]=dict(eligible=True,net=.001,pf=v)
+                elif k in g:
+                    g[k]=v
+                else:
+                    b[k]=v
+                f=dict(unknown=[],failed=[],margins=[])
+                caps=limits(b,g,f,True,b.get("G",180))
+                self.assertEqual(cap in caps.values(),{">":d>0,">=":d>=0,"<":d<0}[relation],(k,d))
 
-    def test_nonmonotonic(self):
-        self.rows.append(dict(self.rows[0], multiple=1.75, drawdown_capital_pct=22))
-        self.rows.reverse()
-        r = score(self.m)
-        self.assertEqual(r['scores']['G3'], 2.4)
-        self.assertEqual(r['resilience']['first_capital_hit_multiple']['20'], 1.75)
+    def test_review_even_at_exact_ceiling(self):
+        for t,cap,expected in ((849.996,{},False),(850,{},True),(850.001,{},True),(875,{"x":"A−"},False)):
+            code,_=decision("scored",t,grade(t),cap,"forward",[],[])
+            self.assertEqual(code=="manual_review",expected)
 
-    def test_partial_and_legacy(self):
-        del self.rows[1]['drawdown_capital_pct']
-        self.assertEqual(score(self.m)['scores']['G3'], 0.6)
-        del self.r['drawdown_capital_pct']
-        for row in self.rows:
-            row.pop('drawdown_capital_pct', None)
-        result = score(self.m)
-        self.assertEqual(result['scores']['G3'], 0)
-        self.assertEqual(result['resilience']['missing_capital_multiples'], [1, 1.5, 2, 3, 5, 10])
-        self.assertIn('B+', result['caps'].values())
-        self.assertIn('缺少本金回撤資料', render(result))
-        self.assertEqual(len(score(dict(self.m, risk_control=None))['resilience']['missing']), 19)
+    def test_stage_boundaries(self):
+        m=generate()
+        ledger={r["date"]:r for r in m["equity"]}
+        dates=sorted(ledger)
+        for stage,days,count in [("forward",180,50),("untouched",90,30)]:
+            for day_delta,trade_delta in [(-1,0),(0,-1),(0,0),(1,1)]:
+                start=dates[-days-day_delta]
+                s=m["stages"][0]
+                s.update(unused=True,stage_id=stage,start=start,first_seen_at=start+"T10:00:00+00:00")
+                rows=[dict(signal_at=start,exit_at=dates[-1],pnl=0) for _ in range(count+trade_delta)]
+                rows.append(dict(signal_at=dates[5],exit_at=dates[-1],
+                                 pnl=ledger[dates[-1]]["equity"]-ledger[dates[-days-day_delta-1]]["equity"]))
+                phase,info=cohorts(m,ledger,rows,[])
+                self.assertEqual(info[stage]["carried"],1)
+                self.assertEqual(phase==stage,min(day_delta,trade_delta)>=0)
+                s.update(unused=False)
+                self.assertEqual(cohorts(m,ledger,rows,[])[0],"historical")
 
-    def test_zero_and_thin(self):
-        self.rows[0].update(entry_leverage=0, holding_leverage=0, trades=0, net=0, max_risk_pct=0, drawdown_pct=0, drawdown_capital_pct=0)
-        r = score(self.m)
-        self.assertEqual((r['scores']['G2'], r['scores']['G3']), (2.4, 0))
-        self.rows[0].update(entry_leverage=1, holding_leverage=1, trades=29, net=20, max_risk_pct=1)
-        self.assertEqual(score(self.m)['scores']['G3'], 0)
-        self.rows[0].update(trades=30)
-        self.assertEqual(score(self.m)['scores']['G3'], 3)
+    def test_stage_nonprofit(self):
+        m=generate()
+        for net in (0,-1):
+            b=dict(dsr=1,pbo=0,trades=150,phase="forward",
+                   stages={"forward":dict(net=net,eligible=True,pf=1)})
+            g=dict(current_outside=False,breach=False,limit_verified=True,budget_pct=2,
+                   max_risk_pct=1,max_stress_dd=10)
+            self.assertEqual(limits(b,g,dict(unknown=[],failed=[],margins=[]),True,200),
+                             {"forward nonpositive":"B"})
 
-    def test_caps_and_veto(self):
-        for value, cap in ((25.01, 'B'), (40.01, 'C'), (110, 'C')):
-            self.rows[1]['drawdown_capital_pct'] = value
-            self.assertIn(cap, score(self.m)['caps'].values())
-        self.rows[1]['capital_shortfall'] = True
-        self.assertEqual(score(self.m)['status'], 'veto')
+    def test_partial_a3_no_score(self):
+        r=score(dict(version="4.0.0",profit_factor=1.36))
+        self.assertEqual(r["status"],"incomplete")
+        self.assertAlmostEqual(r["scores"]["A3"],15.1875)
+        self.assertIn("A3 profit_factor",render(r))
+        self.assertIsNone(r["summary"]["overall_score"])
+        self.assertNotIn("rank",r)
 
-    def test_veto_precedes_comparison(self):
-        self.assertEqual(score(dict(self.m, max_drawdown_pct=51))['status'], 'veto')
-        self.rows[0]['drawdown_pct'] = 100
-        self.assertEqual(score(self.m)['status'], 'veto')
-        self.rows[0]['drawdown_capital_pct'] = -1
-        with self.assertRaises(ValueError):
-            score(self.m)
+    def test_missing_then_failed(self):
+        m=generate()
+        row=next(r for r in m["execution"] if r["check"]=="paper")
+        row["result"]=None
+        r=score(m)
+        self.assertEqual(r["status"],"scored")
+        self.assertEqual((r["grade"],r["confidence"],r["scores"]["F7"]),("A−",97.1,0))
+        self.assertIsNone(r["items"]["F7"]["raw"])
+        self.assertEqual(r["summary"]["live_decision"],"insufficient_evidence")
+        row["result"]=False
+        r=score(m)
+        self.assertEqual((r["grade"],r["confidence"],r["summary"]["live_decision"]),("B",100,"not_ready"))
 
-    def test_invalid(self):
-        for value in (False, 7, -1, float('nan'), '14'):
-            self.rows[0]['drawdown_capital_pct'] = value
-            with self.assertRaises(ValueError):
-                score(self.m)
+    def test_projection_failure_vs_insolvency(self):
+        m=generate(("txf",))
+        m["base_exposures"]["X0"]["entry_leverage"]=11
+        r=score(m)
+        self.assertEqual((r["grade"],r["scores"]["F1"]),("C",0))
+        m["scenarios"][1]["path"][5][1]=0
+        r=score(m)
+        self.assertEqual((r["status"],r["total"]),("veto",None))
 
-    def test_distinct_peaks(self):
-        # 100 to 80 loses 20% of peak. 200 to 170 loses 30% of initial capital.
-        data = [dict(date=str(dt.date(2024, 1, i)), equity=str(x))
-                for i, x in enumerate((100, 80, 200, 170), 1)]
-        with patch('analytics.rows', return_value=data):
-            values, details, *_ = equity_metrics(None, 0)
-        self.assertAlmostEqual(values['max_drawdown_pct'], 20)
-        self.assertEqual(details['drawdown_capital_pct'], 30)
+    def test_cash_does_not_require_margin(self):
+        for profile in ("stocks","crypto_spot","crypto_perp","intraday","txf","generic"):
+            m=generate((profile,),("intraday",))
+            r=score(m)
+            self.assertEqual(r["status"],"scored")
+            self.assertEqual(bool(r["execution"]["margins"]),profile in ("txf","crypto_perp","intraday"))
+            checks=r["execution"]["items"]
+            self.assertIn("session_close",[x["check"] for x in checks["F2"]])
+            self.assertEqual(len(checks["F3"]),1)
 
-    def test_demo_csv(self):
-        rows = scenario_rows(SKILL / 'templates/scenarios-example.csv')
-        demo = json.loads((SKILL / 'templates/metrics-example.json').read_text(encoding='utf8'))
-        self.assertEqual(rows, demo['risk_control']['scenarios'])
-        self.assertEqual(score(demo)['total'], 63.8)
-        self.assertEqual(score(demo)['layers']['G'], 13.8)
-
-
-if __name__ == '__main__':
-    unittest.main()
+    def test_no_historical_upgrade(self):
+        m=generate()
+        m.update(stages=[],validation="forward")
+        self.assertEqual(score(m)["grade"],"B")
+        m["risk_control"].pop("limit_verified")
+        self.assertEqual(score(m)["scores"]["G1"],25)
+        m["risk_control"].update(budget_status="none")
+        del m["risk_control"]["budget_pct"]
+        r=score(rerun(m))
+        self.assertEqual((r["scores"]["G1"],r["resilience"]["limit_pct"]),(0,3))

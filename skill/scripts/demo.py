@@ -1,0 +1,127 @@
+"""Deterministic educational engine for integration tests only. No market or broker data."""
+import argparse
+import csv
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+from inputs import AUDIT, NESTED, TABLES, VERSION
+from margin import checklist
+from replays import manifest
+
+
+def replay(paths, capital, cost=1, gap=1, skip=0):
+    """Long one unit per symbol from open to close. Re-enter at the next sampled open."""
+    cash = capital
+    fills, equity = [], []
+    for j, bars in enumerate(zip(*paths.values())):
+        at = bars[0][0]
+        for s, (_,o,h,l,c) in zip(paths,bars):
+            if skip and j%skip==0:
+                continue
+            entry = o+(gap-1)*.5
+            pnl = c-entry-cost
+            cash += pnl
+            fills.append([s+str(j),at,pnl,24+cost,cost])
+        equity.append([at,cash])
+    return fills,equity
+
+
+def generate(profiles=("generic",), traits=()):
+    capital = 12000
+    start = date(2020,1,1)
+    days = [str(start+timedelta(days=i)) for i in range(400)]
+    m = dict(version=VERSION,schema_version=4,max_score=1000,name="Synthetic test only",strategy_id="example",params_id="fixed",
+             account="demo",currency="USD",unit=.01,source="demo.py",frozen_at=days[174]+"T00:00:00Z",
+             timezone="UTC",fill_rule="next_open",costs="1 per unit",sizing="one per symbol",benchmark_pp=0,
+             capital=capital,start=days[0],end=days[-1],validation="historical",base_shortfall=False,
+             risk_control=dict(budget_status="declared",budget_pct=2,limit_verified=True,
+                               limit_source="synthetic boundary test",current_multiple=1),
+             simulation=dict(runs=100,seed=161,maintenance=100),regimes=["low","medium","high"],
+             assets=[],bars=[],trades=[],candidates=[],stress=[],scenarios=[],base_exposures={},
+             stages=[dict(stage_id="forward",strategy_id="example",params_id="fixed",
+                          start=days[200],end=days[-1],first_seen_at=days[200]+"T16:00:00Z",
+                          unused=True,source="synthetic clock")])
+    m.update({k:k!="known_bias" for k in AUDIT})
+    paths = {}
+    for i,profile in enumerate(profiles):
+        s = f"X{i}"
+        a = dict(symbol=s,market="demo",profile=profile,traits=list(traits),tick=.01,point_value=1,
+                 timezone="UTC",mode="points",targets=[2,4,6,8,10],anchor=10000)
+        if i:
+            a.update(mode="percent",targets=[.02,.04,.06,.08,.1],reference_price=10000,
+                     reference_at=days[0]+"T00:00:00Z")
+        if profile in ("txf","crypto_perp","intraday") or "margin" in traits:
+            a.update(rates=dict(initial_rate_pct=10,maintenance_rate_pct=5))
+            m["base_exposures"][s]=dict(entry_leverage=2,holding_leverage=3)
+        m["assets"].append(a)
+        paths[s]=[]
+        for j,d in enumerate(days[::3]):
+            close = 10000+(-12 if j%4==1 else 15+(j+i)%5)
+            at = d+"T16:00:00+00:00"
+            m["bars"].append(dict(symbol=s,start=d+"T09:00:00Z",session="day",at=at,
+                                  open=10000,high=10020,low=9980,close=close))
+            paths[s].append([at,10000,10020,9980,close])
+    fills,curve = replay(paths,capital)
+    for i,(tid,at,pnl,risk,fees) in enumerate(fills):
+        d = at[:10]
+        m["trades"].append(dict(trade_id=tid,symbol=list(paths)[i%len(paths)],signal_at=d+"T08:00:00Z",
+                               order_at=d+"T08:01:00Z",entry_at=d+"T09:00:00Z",exit_at=at,
+                               pnl=pnl,fees=fees,risk=risk,regime=m["regimes"][i%3],classified_at=d+"T07:00:00Z"))
+    cash = capital
+    values = {t[:10]:v for t,v in curve}
+    m["equity"] = [dict(date=str(start-timedelta(days=1)),equity=capital,flow=0,open_pnl=0)]
+    for i,d in enumerate(days):
+        last, cash = cash, values.get(d,cash)
+        m["equity"].append(dict(date=d,equity=cash,flow=0,open_pnl=0))
+        m["candidates"].append(dict(date=d,original=cash/last-1,inverse=last/cash-1,repeat=cash/last-1))
+    m["walk"]=[]
+    for j in (100,200,300):
+        split = m["equity"][j]["equity"]
+        m["walk"].append(dict(train_end=days[j-1],start=days[j],end=days[j+99],
+                              is_cagr=(split/capital)**(365.25/j)-1,
+                              oos_cagr=(m["equity"][j+100]["equity"]/split)**3.6525-1))
+    for variant, cost, skip in (("1.5x",1.5,0),("2x",2,0),("skip",1,31)):
+        results,_ = replay(paths,capital,cost,skip=skip)
+        pnl = [f[2] for f in results]
+        m["stress"].append(dict(kind="parameter" if skip else "cost",variant=variant,net=sum(pnl),
+                                pf=sum(max(0,v) for v in pnl)/-sum(min(0,v) for v in pnl),source="demo.py"))
+    m["execution"] = [dict(scope=s,check=k,result=True,source="synthetic fixture") for s,k in checklist(m)]
+    return rerun(m)
+
+
+def rerun(m):
+    plan = manifest(m, export=True)
+    m["scenarios"] = []
+    for task in plan["tasks"]:
+        paths = task.pop("prices")
+        task.pop("directions")
+        gap = task["level"] if task["kind"]=="gap" else 1
+        cost = task["level"] if task["kind"]=="execution" else 1
+        fills, path = replay(paths,m["capital"],cost,gap)
+        m["scenarios"].append(dict(task, source="demo.py",fills=fills,path=path,shortfall=False,
+                                   exposures=m["base_exposures"],open_change=0,shock=(gap-1)*.5+cost-1))
+    return m
+
+
+def write_bundle(m, folder):
+    folder.mkdir(parents=True,exist_ok=True)
+    (folder/"full.json").write_text(json.dumps(m,allow_nan=False)+"\n",encoding="utf8")
+    config = dict(m)
+    for name in TABLES:
+        rows = config.pop(name,[])
+        if not rows:
+            continue
+        with (folder/(name+".csv")).open("w",encoding="utf8",newline="") as file:
+            writer = csv.DictWriter(file,fieldnames=sorted(set().union(*rows)))
+            writer.writeheader()
+            for row in rows:
+                writer.writerow({k:json.dumps(v,separators=(",",":")) if k in NESTED else v
+                                 for k,v in row.items()})
+    (folder/"settings.json").write_text(json.dumps(config,indent=2)+"\n",encoding="utf8")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("directory",type=Path)
+    write_bundle(generate(),p.parse_args().directory)

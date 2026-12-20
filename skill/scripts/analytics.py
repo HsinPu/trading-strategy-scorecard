@@ -7,13 +7,13 @@ from collections import defaultdict
 from datetime import date, timedelta
 from itertools import combinations, groupby
 from pathlib import Path
-from margin import EXPOSURES
-from resilience import CAPITAL_DD, COLUMNS, trade_risk
 
 YEAR = 365.25
 
 
 def rows(path, required, extra=False):
+    if isinstance(path, list):
+        return path
     with Path(path).open(encoding="utf-8-sig",newline="") as f:
         reader = csv.DictReader(f)
         header = reader.fieldnames or []
@@ -46,7 +46,7 @@ def periods(days, equity):
     rolling = {}
     for k in (3,6,12,24):
         r = [b/a-1 for a,b in zip(levels,levels[k:])]
-        rolling[k] = dict(windows=len(r),positive=sum(x>0 for x in r)/len(r),
+        rolling[str(k)] = dict(windows=len(r),positive=sum(x>0 for x in r)/len(r),
                           worst_pct=min(r)*100) if r else None
     totals = {}
     for label, fn in [("month",lambda d:str(d)[:7]),("quarter",lambda d:f"{d.year}Q{(d.month-1)//3+1}"),
@@ -129,43 +129,6 @@ def simulate(p, capital, maintenance, block, runs, seed):
                 streak95=q(streaks),underwater_trades95=q(droughts))
 
 
-def trade_metrics(path,days,capital,maintenance,runs,seed):
-    data = rows(path,["date","pnl","risk"],True)
-    dates = [date.fromisoformat(r["date"]) for r in data]
-    if dates!=sorted(dates) or dates[0]<=days[0] or dates[-1]>days[-1]:
-        raise ValueError("trade dates must be ordered and within equity interval")
-    p = [number(t["pnl"]) for t in data]
-    risk = [number(t["risk"]) for t in data]
-    if min(risk)<=0 or min(p)>=0 or len(p)<2:
-        raise ValueError("need positive risk and defined profit factor")
-    r = [x/y for x,y in zip(p,risk)]
-    if not st.stdev(r):
-        raise ValueError("undefined SQN")
-    n = len(p)
-    remove = lambda k: sum(sorted(p)[:-k])
-    values = dict(trades=n,expectancy_r=st.fmean(r),max_losing_streak=streak(p),
-                  profit_factor=sum(max(x,0) for x in p)/-sum(min(x,0) for x in p),
-                  sqn=st.fmean(r)/st.stdev(r)*math.sqrt(min(100,n)),
-                  robust_without_top3="yes" if remove(3)>0 else "partial" if remove(1)>0 else "no")
-    sim = {k:simulate(p,capital,maintenance,k,runs,seed) for k in (1,5,10) if k<=n}
-    for k,v in sim[1].items():
-        if k.startswith("mc_"):
-            values[k] = v
-    groups = defaultdict(list)
-    if "regime" in data[0]:
-        for t,x in zip(data,p):
-            groups[t["regime"]].append(x)
-        full = len(groups)>=3 and all(len(g)>=30 and sum(g)>0 for g in groups.values())
-        values["regimes"] = "all" if full else "some" if any(sum(g)>0 for g in groups.values()) else "none"
-    recent = [x for d,x in zip(dates,p) if (days[-1]-d).days<365]
-    loss = -sum(min(x,0) for x in recent)
-    values["risk_control"], risk_details = trade_risk(dates, risk, p, capital)
-    return values,dict(risk_control=risk_details,net=sum(p),without_top3=remove(3),without_top1pct=remove(math.ceil(.01*n)),
-                       recent_pf=sum(max(x,0) for x in recent)/loss if loss else None,
-                       groups={k:[len(g),sum(g)] for k,g in groups.items()},
-                       simulation=sim,runs=runs,seed=seed,maintenance=maintenance)
-
-
 def cscv(paths, blocks):
     width = len(paths[0])//blocks
     if width<2:
@@ -221,7 +184,7 @@ def selection(path, days, target):
     se = math.sqrt((1-skew*ratio+(kurt-1)*ratio**2/4)/(n-1))
     pbo = {s:cscv(unique,s) for s in (8,10,12,14)}
     return dict(trials_k=k,dsr=normal.cdf((ratio-hurdle)/se),pbo=pbo[12]),dict(
-        paths=len(unique),pbo_by_blocks=pbo,trial_sharpes_daily=sr,hurdle_daily=hurdle,
+        paths=len(unique),pbo_by_blocks={str(k):v for k,v in pbo.items()},trial_sharpes_daily=sr,hurdle_daily=hurdle,
         skew=skew,kurtosis=kurt)
 
 
@@ -242,61 +205,3 @@ def walk(path,days):
     if a<=0:
         raise ValueError("nonpositive aggregate training CAGR")
     return dict(wfe=math.expm1(b/n)/math.expm1(a/n),walk_forward_positive_ratio=wins/len(folds))
-
-
-def stress(path,net):
-    # Accept externally replayed fills. Do not scale a fixed trade list.
-    data = rows(path,["kind","variant","net","pf"])
-    variants = set()
-    deltas = []
-    costs = {}
-    for r in data:
-        key = (r["kind"],r["variant"])
-        amount,pf = number(r["net"]),number(r["pf"])
-        if key in variants or pf<0:
-            raise ValueError("duplicate stress case or negative PF")
-        variants.add(key)
-        if key[0]=="parameter":
-            deltas.append(abs(amount/net-1)*100)
-        elif key[0]=="cost" and key[1] in ("1.5x","2x"):
-            costs[key[1]] = amount>0 and pf>=1.1
-        else:
-            raise ValueError(f"unknown stress case {key}")
-    if not deltas or not costs or net<=0:
-        raise ValueError("stress needs positive baseline, cost and parameter reruns")
-    return dict(param_sensitivity=max(deltas),
-                cost_stress=next((k for k in ("2x","1.5x") if costs.get(k)),"none"))
-
-def scenario_rows(path):
-    """Read one actual engine rerun per unique kind and multiple."""
-    data = rows(path, COLUMNS, extra=True)
-    if set(data[0]).difference(COLUMNS, (CAPITAL_DD, *EXPOSURES, "plan_id")):
-        raise ValueError("unknown scenario columns")
-    for row in data:
-        for key in (CAPITAL_DD, *EXPOSURES):
-            if key in row:
-                row[key] = number(row[key])
-        for key in ("multiple", "drawdown_pct", "net", "max_risk_pct"):
-            row[key] = number(row[key])
-        row["trades"] = int(row["trades"])
-        if row["capital_shortfall"] not in ("true", "false"):
-            raise ValueError("capital_shortfall expects true or false")
-        row["capital_shortfall"] = row["capital_shortfall"] == "true"
-    return data
-
-
-def target_rows(path):
-    from target import RECORD
-    data = rows(path, RECORD)
-    for row in data:
-        for key in RECORD:
-            if key in ("plan_id", "capital_shortfall"):
-                continue
-            if key in ("trades", "up_moves", "down_moves"):
-                row[key] = int(row[key])
-            else:
-                row[key] = number(row[key])
-        if row["capital_shortfall"] not in ("true", "false"):
-            raise ValueError("capital_shortfall expects true or false")
-        row["capital_shortfall"] = row["capital_shortfall"] == "true"
-    return data

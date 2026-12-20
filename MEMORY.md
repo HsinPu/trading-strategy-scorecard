@@ -1,5 +1,11 @@
 # Maintenance notes
 
+- v4.0.0 binds full-account replays to a manifest. The adaptive and target groups are both mandatory. Keep each G2/G3 pair together. A thin run contributes zero locally but its observed drawdown persists. Keep the full precision until display. A projected F1 failure and actual shortfall lead to different outcomes.
+- Compare the CLI JSON with Python data, including nested dictionary keys. JSON object keys must be strings. Normalize timestamp offsets before grouping sessions and deduplicating trades.
+- Run the v3.4.0 test suite and old report consumers on that tag. Version 4 has a different schema, maximum and grading policy.
+
+## Historical versions
+
 - v2.0.0 rejects missing core risk inputs. Defaulting them to zero could previously award full risk credit. Test missing, nonfinite, string boolean, invalid probability and duplicate-key inputs separately.
 - Separate declarations, observed checks and unknowns. Historical selection caps the grade. Evidence coverage includes failed checks. Backtest paths and confidence scores cannot certify live readiness.
 - Candidate matrices use aligned decimal daily returns. Repeated trials count toward the DSR search scope. Duplicate paths are removed for CSCV. Rerun stress scenarios in the source engine.
