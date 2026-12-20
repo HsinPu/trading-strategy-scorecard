@@ -4,6 +4,16 @@
 
 Evaluate strategy evidence across markets with 33 items, 1,000 points and an independent confidence measure. Inspect each verified item when a total cannot be issued. The originating backtester runs the strategy. This package builds replay paths, checks the returned evidence and explains the result.
 
+## Evaluation summary · synthetic example
+
+| Verdict | Official score /1,000 | Score /100 | Final grade | Human review |
+|---|---:|---:|---|---|
+| **Passed** | **943.85** | **94.385** | A | Eligible |
+
+The [synthetic strategy](skill/templates/metrics-example.json) cleared the review threshold, completed all 12 replays and passed the execution checks. This example uses simulated forward evidence and does not authorize trading.
+
+**Evidence confidence** is 100/100 for this fixture. It measures evidence coverage separately from strategy performance.
+
 ## 1. Install and run
 
 Use Python 3.10 or later with its standard library. Run from the repository root. For an agent installation, copy the contents of [skill](skill) to the agent's skills directory under trading-strategy-scorecard. Keep scripts, references, templates and tests together.
@@ -15,7 +25,7 @@ python -B -X utf8 skill/scripts/scorecard.py sample/full.json --plan
 python -B -X utf8 skill/scripts/scorecard.py sample/full.json
 ```
 
-The synthetic single-asset engine produces **943.85/1000 · 94.385/100 · A** with G 196.483533 and 12 replay tasks. It exercises the manual review branch using simulated checks. It provides no evidence of a broker connection or real trading. The generator writes CSV tables and two JSON forms into the selected directory. Use a fresh output folder.
+The single-asset example above scores 196.483533/200 for risk control (G). The generator writes CSV tables and two JSON forms to the selected directory. Use a fresh output folder.
 
 ## 2. Prepare the evidence
 
@@ -64,22 +74,22 @@ G1 checks enforcement, baseline P95, all-run maximum and budget. A missing decla
 
 ## 6. Read the result
 
-Open every evaluation with one summary row per strategy and period. State the main reason and show evidence confidence separately, then give layer and item details. The [synthetic example](skill/templates/metrics-example.json) produces this summary.
+Start each report with one summary row per strategy and period. State the main reason, validation stage and evidence confidence before the A–G layers and the 33 items. For a funding veto, include the scenario, first breach time, equity, funding line and shortfall when available.
 
-| Verdict | Official score /1,000 | Score /100 | Final grade | Human review |
-|---|---:|---:|---|---|
-| **Passed** | **943.85** | **94.385** | A | Eligible |
+Use `status` to determine whether a score exists and `summary.live_decision` to determine eligibility for human review. A scored strategy can still fail the review gate.
 
-Passing means eligibility for human review. A scored strategy may still fail that gate and retain both scores. For a veto, show **Failed**, withhold both totals and the grade, and lead with the veto reason. For incomplete evidence, show **Pending evidence** and name the missing input. Never replace a withheld total with zero, confidence or a subtotal.
+| Status | Review decision | Verdict | Score and final grade | CLI exit |
+|---|---|---|---|---:|
+| `scored` | `manual_review` | Passed, eligible for review | Show both scores and grade | 0 |
+| `scored` | `not_ready` | Failed, give the blocking reason | Keep both scores and grade | 0 |
+| `scored` | `insufficient_evidence` | Failed, further verification needed | Keep both scores and grade | 0 |
+| `veto` | `not_ready` | Failed, lead with the veto reason | Score withheld, no grade | 1 |
+| `incomplete` | See `review_reasons` | Pending evidence, identify what is missing | No score or grade yet | 1 |
+| `invalid` | No decision | Input error on stderr, JSON when requested | No evaluation | 2 |
 
-Use summary.overall_score, max_score, score_percent, raw_grade and quality_grade. Confidence measures evidence coverage separately. Only an unrounded total ≥850, final grade ≥A−, verified forward stage, complete passing checks and no active restrictions or unresolved warnings permit manual_review. The other decisions are insufficient_evidence and not_ready. No result grants trading permission.
+Read `overall_score`, `max_score`, `score_percent`, `raw_grade` and `quality_grade` from `summary`. Keep verified details even when a total is withheld. Never substitute zero, confidence or a partial sum for a missing total.
 
-| State | Exit | Result |
-| --- | ---: | --- |
-| scored | 0 | Official score even when execution checks fail |
-| incomplete | 1 | Missing evidence, no total |
-| veto | 1 | Confirmed disqualification, no total |
-| invalid | 2 | Input error on stderr, JSON when requested |
+Human review requires an unrounded score of at least 850, a final grade of A− or better and verified forward evidence. All applicable execution checks must pass, with no remaining restrictions or unresolved warnings. No output authorizes trading.
 
 ## 7. Test and migrate
 
