@@ -241,7 +241,7 @@ def aggregate(rows, n, baseline, dd, risk, budget, verified, compounds=()):
                 first_crossings=crossings, baseline_risk=risk)
 
 
-def assess(m, base, missing, veto):
+def assess(m, base, missing, veto, plan=None):
     config = m.get("risk_control", {})
     status = config.get("budget_status")
     require(status in (None, "declared", "none"), "budget_status")
@@ -264,7 +264,8 @@ def assess(m, base, missing, veto):
         missing.append("current_multiple")
     else:
         number(current, "current_multiple", 0)
-    plan = _manifest(m)
+    if plan is None:
+        plan = _manifest(m)
     missing.extend(plan["missing"])
     absent = [key for key in plan["missing"] if key == "fitted" or key.endswith(" perturbations")]
     if absent and any(t.get("plan_id") and t["plan_id"] != plan["plan_id"]

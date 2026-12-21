@@ -1,5 +1,14 @@
 # Changelog · 版本紀錄
 
+## v4.2.0
+
+- The walk-forward ledger supplies the main performance scores. Matched net and per-trade retention and leave-one-window-out efficiency adjust E2. Both accounts must complete every stress replay.
+- D3 checks training eligibility on actual orders. G5 measures stop distances relative to known volatility. E1 checks the weakest entry module across windows. Qualifying validation failures cap official points at 799 or 849.
+- 前推帳主評，定稿帳保留供對照。按共同期間的淨利與每筆保留率、逐次移除一窗的效率計 E2。兩帳均須完成全部必要壓測。
+- D3 核對成交是否落在訓練範圍內，G5 檢查停損與事前波動的比例，E1 檢查最弱進場模組。合格後續驗證失效時正式分數最高 799 或 849。
+- Rebuild the manifest with `walk_spec` and submit `walk_account`. 舊報告沿用原標籤，升級須補齊雙帳重播證據。
+- [English](README.md#changes) · [繁體中文](README.zh-TW.md#changes) · [Acceptance](docs/acceptance-v4.2.md)
+
 ## v4.1.0
 
 - Repeated historical or walk-forward selection and reuse of stress results reduce D2 and D5. E3 tests deployed parameters and applicable retraining on matched regular and extreme prices.

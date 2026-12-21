@@ -1,4 +1,4 @@
-"""Independent boundary and integration checks for v4.1 scoring."""
+"""Independent boundary and integration checks for v4.2 scoring."""
 import copy
 import math
 import sys
@@ -36,7 +36,7 @@ class ChallengeTests(unittest.TestCase):
     def test_matrix_and_market_identity(self):
         m = self.m
         plan = manifest(m, True)
-        self.assertEqual(VERSION, "4.1.0")
+        self.assertEqual(VERSION, "4.2.0")
         self.assertEqual((len(plan["tasks"]),len(plan["challenges"])), (12,7))
         parents = {t["run_id"]:t["market_id"] for t in plan["tasks"]}
         parents["baseline"] = parents["execution"]
@@ -198,7 +198,9 @@ class ChallengeTests(unittest.TestCase):
             cash_dd=100*(high-capital-net)/capital
             self.assertIn("compound-2-",g["worst_g4"][kind])
             self.assertAlmostEqual(g["g4_points"][kind],7.5*.5*(1-max(12,cash_dd)/25))
-        self.assertAlmostEqual(r["scores"]["G4"],math.fsum(g["g4_points"].values()))
+        wg=r["walk_resilience"]
+        self.assertAlmostEqual(r["scores"]["G4"],math.fsum(
+            min(x,wg["g4_points"][k]) for k,x in g["g4_points"].items()))
         thin=find(m,"compound","target-5-0",1)
         thin["fills"].pop()
         thin["frictions"].pop()

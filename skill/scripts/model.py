@@ -6,6 +6,8 @@ from challenges import selection_audit
 from evidence import baseline
 from inputs import AUDIT, CONTEXT, VERSION, digest, normalize
 from margin import execution
+from replays import _manifest
+from walkforward import walk_evidence, paired, stage_ceiling
 from resilience import LABELS, assess, clip
 
 POINTS = dict(A1=50, A2=40, A3=30,
@@ -156,6 +158,7 @@ def decision(status, total, final, caps, phase, failed, notes):
 def comparison_key(m):
     fields = [k for k in CONTEXT if k not in ("strategy_id","params_id","frozen_at","source")]
     settings = {k:m.get(k) for k in fields+["version","assets","extra","regimes","simulation","portfolio"]}
+    settings.update(walk_spec=m.get("walk_spec"), intraday=bool(m["intraday"]))
     settings.update(perturbations=m["perturbations"], fitted=m.get("fitted"),
                     selection={k:v for k,v in (m.get("selection_audit") or {}).items() if k!="source"})
     settings.update(funding_line=m.get("funding_line"),weights=POINTS, bars=digest(m["bars"]), risk={k:v for k,v in
@@ -178,6 +181,11 @@ def compare(a, b):
 
 def score(settings):
     m = normalize(settings)
+    return _score_normalized(m, _manifest(m))
+
+
+def _score_normalized(m, plan):
+    """Internal: complete the score with the manifest built from these normalized inputs."""
     required = AUDIT + ["validation","base_shortfall"] + [k for k in CONTEXT if k not in ("fill_details","frozen_at")]
     if m.get("params_frozen"):
         required.append("frozen_at")
@@ -202,35 +210,80 @@ def score(settings):
     b = baseline(m, missing, veto, notes)
     b["selection_audit"] = selection_audit(m, b, missing)
     f = execution(m, missing)
-    g = assess(m,b,missing,veto)
+    g = assess(m,b,missing,veto,plan)
+    wb,wf,wg,checks = walk_evidence(m,plan,missing,veto,notes)
+    dual = paired(g,wg,checks)
+    if wf:
+        # The execution checklist is common. Leverage is recomputed on both accounts.
+        for code, value in wf["values"].items():
+            if value is False or (value is None and f["values"][code] is True):
+                f["values"][code] = value
+        for key in ("failed","unknown"):
+            f[key] = sorted(set(f[key]+wf[key]))
+        f["state"] = "failed" if f["failed"] else "incomplete" if f["unknown"] else "passed"
+    if checks.get("coverage",1)<1:
+        notes.append("signals outside registered training support or absent module")
+    if checks and checks["walk"]["reliability"]==0:
+        notes.append("weak or undersampled walk module")
+    if wb.get("mc_margin_rate",0)>0:
+        notes.append("walk simulated maintenance shortfall")
     for k, test in (("trades",lambda x:x<30),("backtest_years",lambda x:x<1),
                     ("profit_factor",lambda x:x<1.1),("expectancy_r",lambda x:x<=0),
                     ("max_drawdown_pct",lambda x:x>50)):
-        if b.get(k) is None:
-            missing.append(k)
-        elif test(b[k]) and not (k in ("profit_factor","expectancy_r") and
-                                 not b.get("reconciliation",{}).get("reconciled")):
-            veto.append(k)
+        for prefix, account in (("",b),("walk ",wb)):
+            if account.get(k) is None:
+                missing.append(prefix+k)
+            elif test(account[k]) and not (k in ("profit_factor","expectancy_r") and
+                                           not account.get("reconciliation",{}).get("reconciled")):
+                veto.append(prefix+k)
     if b.get("mc_margin_rate",0)>0:
         notes.append("simulated maintenance shortfall")
     if b.get("dsr",0)>=.975 and b.get("pbo",0)>=.4:
         notes.append("selection evidence conflict")
     if g["limit_verified"] is False:
         notes.append("limit check failed")
-    raw_g = [dict(budget=g["budget_pct"],verified=g["limit_verified"],max_pct=g["max_risk_pct"],
-                  p95_pct=g["baseline_risk"].get("p95_pct"), realized=g["actual_risk"]), g["selected"], g["selected"], g["worst_g4"], g["drift"]]
+    raw_g = [dict(fixed=g["actual_risk"],walk=wg["actual_risk"] if wg else None),
+             dual["selected"],dual["selected"],dual["g4"],
+             dict(fixed=g["drift"],walk=wg["drift"] if wg else None,stop_factor=checks.get("stop_factor"))]
     items, scores = {}, {}
     for code, maximum in POINTS.items():
         key = NAMES[code]
         if code.startswith("G"):
-            raw, points, origin = raw_g[int(code[1])-1], g["scores"][code], "resilience"
+            raw, points, origin = raw_g[int(code[1])-1], dual["scores"][code], "paired stress"
         elif code.startswith("F"):
             raw = f["values"][code]
             points, origin = maximum*int(raw is True), "execution"
         else:
-            raw, points, origin = b.get(key), contribution(code,b), "baseline"
+            active = code[0] in "ABC" or code in ("D1","D3","D4","E4","E5","E6")
+            source = wb if active else b
+            raw, points, origin = source.get(key), contribution(code,source), "walk" if active else "baseline"
             if code == "E3":
-                raw, origin = b["sensitivity"], "matched replays"
+                origin = "paired parameter replays"
+                raw = {}
+                points = None
+                if wg:
+                    contribution(code,wb)
+                    for name in ("regular","extreme"):
+                        pair = [(k,t["sensitivity"][name]) for k,t in (("fixed",b),("walk",wb))]
+                        if all(row["points"] is not None for _,row in pair):
+                            owner, group = min(pair,key=lambda t:t[1]["points"])
+                            raw[name] = dict(group,account=owner)
+                    if len(raw)==2:
+                        points = math.fsum(v["points"] for v in raw.values())
+            if code in ("D3","E1","E2"):
+                origin = "walk and registered evidence"
+                factor = None
+                if checks:
+                    if code=="D3":
+                        factor = checks["coverage"]
+                    if code=="E1":
+                        factor = checks["walk"]["reliability"]
+                    if code=="E2" and checks.get("deterioration") and raw is not None:
+                        data = checks["deterioration"]
+                        factor = data["factor"]
+                        points = curve_score(code,min(raw,*data["omit_wfe"].values()))
+                raw = dict(metric=raw,factor=factor,before_factor=points)
+                points = None if None in (factor,points) else factor*points
             if code in ("D2", "D5"):
                 origin = "selection_audit"
         state = "unknown" if raw is None or points is None else "verified"
@@ -253,9 +306,21 @@ def score(settings):
         layers[l] = math.fsum(values) if None not in values else None
     status = "veto" if veto else "incomplete" if missing else "scored"
     caps = limits(b,g,f,m.get("params_frozen"),layers["G"])
+    if wg:
+        wb_limits = dict(wb,phase=b["phase"],dsr=b.get("dsr"),pbo=b.get("pbo",0))
+        for key,value in limits(wb_limits,wg,wf,m.get("params_frozen"),layers["G"]).items():
+            if key not in caps:
+                caps["walk "+key] = value
+    if checks.get("coverage",1)<1:
+        caps["training support"] = "B"
+    if checks and checks["walk"]["reliability"]==0:
+        caps["walk module"] = "B"
+    point_caps = stage_ceiling(b["stages"])
+    subtotal = None
     total = raw_grade = final = percent = None
     if status == "scored":
-        total = math.fsum(scores.values())
+        subtotal = math.fsum(scores.values())
+        total = min([subtotal,*point_caps.values()])
         percent = total/10
         raw_grade = grade(total)
         final = max([raw_grade,*caps.values()], key=ORDER.index)
@@ -265,15 +330,15 @@ def score(settings):
     if scores["E3"] is None:
         observed.discard("param_sensitivity")
     coverage = dict(statistics=30*len(observed)/len(EVIDENCE),
-                    stress=10*g["total_complete"]/g["total_required"], execution=20*(7-len(f["unknown"]))/7,
-                    frozen=10*int(m.get("params_frozen") is True), sample=min(10,b.get("trades",0)/10),
+                    stress=10*dual["total_complete"]/dual["total_required"], execution=20*(7-len(f["unknown"]))/7,
+                    frozen=10*int(m.get("params_frozen") is True), sample=min(10,wb.get("trades",0)/10),
                     validation={"historical":5,"untouched":15,"forward":20}[b["phase"]]
                     if m.get("validation") not in (None,"none") else 0)
     confidence = round(math.fsum(coverage.values()),1)
     decision_code, reasons = decision(status,total,final,caps,b["phase"],f["failed"],notes)
     if g["limit_verified"] is False:
         decision_code = "not_ready"
-    summary = dict(overall_score=total,max_score=1000,score_percent=percent,raw_grade=raw_grade,
+    summary = dict(uncapped_score=subtotal,score_caps=point_caps,overall_score=total,max_score=1000,score_percent=percent,raw_grade=raw_grade,
                    quality_grade=final,caps=caps,confidence=confidence,validation=b["phase"],
                    execution=f["state"],resilience=layers["G"],live_decision=decision_code,
                    review_reasons=list(dict.fromkeys(reasons+veto+missing)))
@@ -281,4 +346,5 @@ def score(settings):
                 raw_grade=raw_grade,grade=final,confidence=confidence,coverage=coverage,
                 caps=caps,notes=notes,missing=sorted(set(missing)),veto=sorted(set(veto)),items=items,
                 layers=layers,scores=scores,baseline=b,execution=f,resilience=g,
+                walk_baseline=wb,walk_resilience=wg,walk_execution=wf,diagnostics=checks,dual=dual,
                 context={k:m.get(k) for k in CONTEXT + AUDIT + ["assets","funding_line","regimes","risk_control","fitted","perturbations","selection_audit"]},comparison_key=comparison_key(m))

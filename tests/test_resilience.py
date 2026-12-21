@@ -52,7 +52,9 @@ class AuditTests(unittest.TestCase):
         self.m["equity"][-1]["equity"]-=2500
         r=score(self.m)
         self.assertEqual(r["status"],"incomplete")
-        self.assertIsNone(r["scores"]["D4"])
+        self.assertIsNone(r["total"])
+        self.assertNotIn("top3",r["baseline"])
+        self.assertIsNotNone(r["scores"]["D4"])  # Preserved from the reconciled walk ledger.
         self.assertNotIn("nonpositive verified baseline",r["veto"])
 
     def test_zero_and_loss(self):
@@ -65,14 +67,19 @@ class AuditTests(unittest.TestCase):
             r=score(m)
             self.assertEqual(r["status"],"veto")
             self.assertIn("nonpositive verified baseline",r["veto"])
-            for k in ("E3","D4","E4","G2","G4"):
+            for k in ("E3","G2","G4"):
                 self.assertIsNone(r["scores"][k])
-            self.assertIsNotNone(r["scores"]["A3"])
+            for k in ("A3","D4","E4"):
+                self.assertIsNotNone(r["scores"][k])
+                self.assertEqual(r["items"][k]["source"],"walk")
 
     def test_intraday_replacement(self):
         r=score(self.m)
         self.m["intraday"]=[dict(at=self.m["start"]+"T04:00:00Z",equity=10500)]
+        self.assertEqual(score(self.m)["status"],"incomplete")
+        self.m["walk_account"]["intraday"]=[dict(at="2020-02-01T04:00:00Z",equity=10500)]
         after=score(self.m)
+        self.assertEqual(after["status"],"scored")
         self.assertEqual(after["baseline"]["worst"],12.5)
         self.assertEqual(after["baseline"]["daily_path"],r["baseline"]["daily_path"])
         self.assertLess(after["baseline"]["calmar"],r["baseline"]["calmar"])

@@ -6,12 +6,12 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 AUDIT = "costs_included lookahead_checked has_oos params_frozen rules_clear known_bias".split()
 TABLES = {
     "equity": "date equity flow open_pnl",
     "intraday": "at equity",
-    "trades": "trade_id symbol signal_at order_at entry_at exit_at pnl fees risk regime classified_at",
+    "trades": "trade_id symbol signal_at order_at entry_at exit_at pnl fees risk regime classified_at module_id features stop_distance volatility observed_at fold_id",
     "execution": "scope check result source",
     "stages": "stage_id strategy_id params_id start end first_seen_at unused source",
     "stress": "kind variant net pf source",
@@ -27,9 +27,9 @@ TABLES = {
 CONTEXT = "strategy_id params_id account currency unit source frozen_at timezone fill_rule fill_details costs sizing benchmark_pp capital start end".split()
 KEYS = set(CONTEXT + AUDIT + list(TABLES) + [
     "version", "schema_version", "max_score", "name", "validation", "risk_control", "regimes", "simulation", "base_exposures",
-    "selection_audit", "fitted", "funding_line", "base_shortfall", "first_shortfall_at", "warnings", "profit_factor", "portfolio"])
-NUMERIC = set("equity flow open_pnl pnl fees risk net pf is_cagr oos_cagr level tick point_value reference_price anchor open high low close shock open_change cost_multiple delay_bars".split())
-NESTED = set("traits targets rates symbols fills path frictions exposures result shortfall unused".split())
+    "walk_spec", "walk_account", "selection_audit", "fitted", "funding_line", "base_shortfall", "first_shortfall_at", "warnings", "profit_factor", "portfolio"])
+NUMERIC = set("stop_distance volatility equity flow open_pnl pnl fees risk net pf is_cagr oos_cagr level tick point_value reference_price anchor open high low close shock open_change cost_multiple delay_bars".split())
+NESTED = set("features traits targets rates symbols fills path frictions exposures result shortfall unused".split())
 
 
 def require(ok, message):
@@ -129,7 +129,7 @@ def csv_rows(name, path):
 def validate(m):
     canonical(m)
     keys(m, KEYS, "settings")
-    require(m.get("version") == VERSION, "version: v4.1.0 evidence required. Replay older evidence with its original tag.")
+    require(m.get("version") == VERSION, "version: v4.2.0 evidence required. Replay older evidence with its original tag.")
     require(m.get("schema_version", 4) == 4 and m.get("max_score", 1000) == 1000, "v4 schema/denominator")
     for k in AUDIT + ["portfolio", "base_shortfall", "fitted"]:
         if m.get(k) is not None:

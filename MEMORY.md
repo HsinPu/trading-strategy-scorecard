@@ -1,5 +1,8 @@
 # Maintenance notes
 
+- In v4.2.0 keep the fixed and walk accounts separate. Compare retention over matched signal dates and restart target counts at deployment. Use the weaker combined G2/G3 pair at every level. Keep G4 keys in a consistent order so CLI text matches the Python report across processes.
+- The v4.2.0 single-asset example has 134 fixed trades and 124 active trades, 38 required replays and a score of 922.674546385154. The two-asset fixture requires 70 replays. Validate both inline and split-file examples against [the release record](docs/acceptance-v4.2.md).
+
 - For user-facing reports, lead with the review verdict and both score scales. A scored result may still fail a check. Only `manual_review` passes the review gate. Keep evidence confidence separate from points and distinguish vetoes from missing inputs.
 - The v4.1.0 example completes 19 replays. The two-bar compound runs each have 26 closes against a 30-trade minimum. They earn zero in G4 and still supply realized losses to G1. Check both effects together when refreshing the [acceptance record](docs/acceptance-v4.1.md).
 - v4.1.0 keeps 33 items. Preserve the regular and extreme E3 components separately. Compute G1 from the worst realized rates over unchanged accounts and G4 from four category minima. The D2/D5 feedback discount changes points only. Keep DSR and PBO unchanged. Do not reuse v4.0.0 identifiers or rescale old scores.

@@ -1,6 +1,7 @@
 """Deterministic educational engine for integration tests only. No market or broker data."""
 import argparse
 import csv
+from copy import deepcopy
 import json
 from datetime import date, timedelta
 from pathlib import Path
@@ -115,11 +116,21 @@ def generate(profiles=("generic",), traits=()):
         m["equity"].append(dict(date=d,equity=cash,flow=0,open_pnl=0))
         m["candidates"].append(dict(date=d,original=cash/last-1,inverse=last/cash-1,repeat=cash/last-1))
     m["walk"]=[]
-    for j in (100,200,300):
+    for j,stop in ((30,150),(150,275),(275,400)):
         split = m["equity"][j]["equity"]
-        m["walk"].append(dict(train_end=days[j-1],start=days[j],end=days[j+99],
+        m["walk"].append(dict(train_end=days[j-1],start=days[j],end=days[stop-1],
                               is_cagr=(split/capital)**(365.25/j)-1,
-                              oos_cagr=(m["equity"][j+100]["equity"]/split)**3.6525-1))
+                              oos_cagr=(1+(m["equity"][stop]["equity"]-split)/capital)**(365.25/(stop-j))-1))
+    m["walk_spec"] = dict(source="synthetic fixed rule", volatility_source="prior bar absolute move",
+        modules=[dict(id="entry",bounds={"prior_move":{"min":0}})],
+        windows=[dict(fold_id=str(i),model_id="fixed",**{k:r[k] for k in ("train_end","start","end")})
+                 for i,r in enumerate(m["walk"])])
+    for i,t in enumerate(m["trades"]):
+        j = i//len(paths)
+        prev = paths[t["symbol"]][j-1]
+        vol = abs(prev[-1]-prev[1]) if j else 15
+        t.update(module_id="entry", observed_at=t["signal_at"],features={"prior_move":vol},
+                 stop_distance=24,volatility=vol)
     for variant, cost, skip in (("1.5x",1.5,0),("2x",2,0),("skip",1,31)):
         results,_ = replay(paths,capital,cost,skip=skip)
         pnl = [f[2] for f in results]
@@ -137,6 +148,7 @@ def rerun(m):
     for task in plan["tasks"]:
         paths = task.pop("prices")
         task.pop("directions")
+        task.pop("walk_directions")
         gap = task["level"] if task["kind"]=="gap" else 1
         cost = task["level"] if task["kind"]=="execution" else 1
         fills, path = replay(paths,m["capital"],cost,gap)
@@ -144,6 +156,7 @@ def rerun(m):
                                    exposures=m["base_exposures"],open_change=0,shock=(gap-1)*.5+cost-1))
     for task in plan["challenges"]:
         task.pop("directions")
+        task.pop("walk_directions")
         paths = markets[task["parent_id"]]
         if task["kind"] == "parameter":
             fills, path = replay(paths, m["capital"], skip=31)
@@ -159,6 +172,37 @@ def rerun(m):
                                                        task["cost_multiple"])
         m["challenges"].append(dict(task, source="demo.py", fills=fills, path=path, shortfall=False,
                                     exposures=m["base_exposures"], open_change=0))
+    windows = m["walk_spec"]["windows"]
+    start = windows[0]["start"]
+    active = lambda paths: {s:[b for b in bars if b[0][:10]>=start] for s,bars in paths.items()}
+    w = dict(plan_id=plan["walk_plan_id"],source="demo.py active replay",base_shortfall=False,
+             base_exposures=m["base_exposures"],trades=[],equity=[],stress=[],scenarios=[],challenges=[])
+    for trade in m["trades"]:
+        if trade["signal_at"][:10]>=start:
+            window = next(x for x in windows if x["start"]<=trade["signal_at"][:10]<=x["end"])
+            w["trades"].append(dict(trade,fold_id=window["fold_id"]))
+    original = m["equity"][30:]
+    w["equity"] = [dict(r,equity=r["equity"]-original[0]["equity"]+m["capital"]) for r in original]
+    for key in ("scenarios","challenges"):
+        for task in m[key]:
+            row = deepcopy(task)
+            row["plan_id"] = plan["walk_plan_id"]
+            paths = active(markets[task.get("parent_id",task["run_id"])])
+            if row["kind"]=="compound":
+                fills,path,row["frictions"] = delayed(paths,m["capital"],row["delay_bars"],row["cost_multiple"])
+            else:
+                fills,path = replay(paths,m["capital"],row["level"] if row["kind"]=="execution" else 1,
+                                    row["level"] if row["kind"]=="gap" else 1,
+                                    31 if row["kind"]=="parameter" else 0)
+            row.update(fills=fills,path=path)
+            w[key].append(row)
+    for variant,cost,skip in (("1.5x",1.5,0),("2x",2,0),("skip",1,31)):
+        rows,_ = replay(active(markets["baseline"]),m["capital"],cost,skip=skip)
+        p = [t[2] for t in rows]
+        loss = -sum(min(v,0) for v in p)
+        w["stress"].append(dict(kind="parameter" if skip else "cost",variant=variant,net=sum(p),
+                                pf=sum(max(0,v) for v in p)/loss if loss else None,source="demo walk"))
+    m["walk_account"]=w
     return m
 
 

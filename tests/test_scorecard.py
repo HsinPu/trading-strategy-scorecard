@@ -39,7 +39,7 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout),direct)
         self.assertEqual(cli(self.path).stdout.strip(),render(direct))
         self.assertEqual(direct["summary"]["live_decision"],"manual_review")
-        self.assertAlmostEqual(direct["total"],928.8740367009477)
+        self.assertAlmostEqual(direct["total"],922.674546385154)
         self.assertEqual(len(direct["baseline"]["selection"]["trial_sharpes_daily"]),3)
         self.assertEqual(direct["baseline"]["selection"]["paths"],2)
 
@@ -49,14 +49,16 @@ class InterfaceTests(unittest.TestCase):
         out=json.loads(r.stdout)
         self.assertEqual(len(out["tasks"]),12)
         self.assertEqual(out["plan_id"],score(self.bundle)["resilience"]["plan_id"])
+        self.assertNotEqual(out["plan_id"],out["walk_plan_id"])
+        self.assertEqual(out["walk_plan_id"],self.bundle["walk_account"]["plan_id"])
         self.assertTrue(out["tasks"][0]["prices"])
         self.assertEqual(len(out["challenges"]),7)
         self.assertNotIn("prices", out["challenges"][0])
         self.assertEqual(out["challenges"][0]["parent_id"], "baseline")
 
     def test_legacy_invalid(self):
-        for content in ('{"version":"3.4.0"}','{"version":"4.0.0"}','{"version":"4.1.0","version":"4.1.0"}',
-                        '{"version":"4.1.0","capital":NaN}','{"version":"4.1.0","rules_clear":1}'):
+        for content in ('{"version":"3.4.0"}','{"version":"4.0.0"}','{"version":"4.1.0"}','{"version":"4.2.0","version":"4.2.0"}',
+                        '{"version":"4.2.0","capital":NaN}','{"version":"4.2.0","rules_clear":1}'):
             self.path.write_text(content,encoding="utf8")
             r=cli(self.path,"--json")
             self.assertEqual((r.returncode,json.loads(r.stderr)["status"]),(2,"invalid"))
@@ -90,6 +92,27 @@ class InterfaceTests(unittest.TestCase):
                             ("raw_grade","quality_grade","overall_score","score_percent")))
             self.assertEqual(cli(self.path).stdout.strip(),render(r))
             self.assertIn("A3 profit_factor",render(r))
+
+    def test_paired_evidence_roundtrip(self):
+        self.bundle["intraday"]=[dict(at="2020-02-01T10:00:00Z",equity=11500)]
+        self.bundle["walk_account"]["intraday"]=[dict(at="2020-02-01T10:00:00Z",equity=10500)]
+        expected=score(self.bundle)
+        walk=self.bundle["walk_account"]
+        ledger=self.root/"walk-intraday.csv"
+        ledger.write_text("at,equity\n2020-02-01T10:00:00Z,10500\n",encoding="utf8")
+        del walk["intraday"]
+        self.path.write_text(json.dumps(self.bundle),encoding="utf8")
+        self.assertEqual(cli(self.path,"--json").returncode,1)
+        result=cli(self.path,"--walk-intraday",ledger,"--json")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout),expected)
+        walk["scenarios"].pop()
+        self.path.write_text(json.dumps(self.bundle),encoding="utf8")
+        missing=cli(self.path,"--walk-intraday",ledger,"--json")
+        self.assertEqual(missing.returncode,1)
+        r=json.loads(missing.stdout)
+        self.assertEqual(r["dual"]["total_complete"],37)
+        self.assertIsNone(r["total"])
 
     def test_batch(self):
         r=cli(self.path,self.path,"--json")

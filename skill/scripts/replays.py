@@ -1,4 +1,5 @@
 """Construct a deterministic replay manifest from the unmodified market."""
+import math
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -9,6 +10,9 @@ from inputs import CONTEXT, digest, instant, label, normalize, number, require
 
 
 def ticks(x, tick):
+    if tick == 1 and abs(x) < 2**50:
+        n = int(abs(x))
+        return math.copysign(n + (abs(x)-n >= 0.5), x)
     return float((Decimal(str(x)) / tick).quantize(Decimal(1), rounding=ROUND_HALF_UP) * tick)
 
 
@@ -44,7 +48,7 @@ def sessions(bars):
     return list(groups.values())
 
 
-def transform(bars, asset, plan, level, target=False):
+def transform(bars, asset, plan, level, target=False, active=None, observed=None):
     """Chain original differences. Measure only closes after a usable five-session window."""
     mapping = {datetime.fromisoformat(s["start"]): s for s in plan["sessions"]}
     index = (plan["targets"] if target else plan["levels"]).index(level)
@@ -53,6 +57,7 @@ def transform(bars, asset, plan, level, target=False):
     anchor = None
     path = []
     stats = dict(up=0, down=0, max_up=0, max_down=0, first_up=None, first_down=None)
+    walk_anchor = None
     for b in bars:
         s = mapping[instant(b["start"]).replace(tzinfo=None)]
         factor = s["factors"][index]
@@ -60,8 +65,18 @@ def transform(bars, asset, plan, level, target=False):
         path.append([b["at"], *prices])
         old, new = b["close"], prices[-1]
         if not target or s["status"] != "ready":
-            anchor = None
+            anchor = walk_anchor = None
             continue
+        if observed is not None and active and b["at"][:10] >= active:
+            if walk_anchor is None:
+                walk_anchor = prices[0]
+            walk_move = float(Decimal(str(new)) - Decimal(str(walk_anchor)))
+            k = "up" if walk_move > 0 else "down"
+            observed["max_"+k] = max(observed["max_"+k], abs(walk_move))
+            if abs(walk_move) >= level:
+                observed[k] += 1
+                observed["first_"+k] = observed["first_"+k] or b["at"]
+                walk_anchor = new
         if anchor is None:
             anchor = prices[0]
         move = float(Decimal(str(new)) - Decimal(str(anchor)))
@@ -88,7 +103,7 @@ def schedule_runs(symbols, extra):
         require(row["symbols"] == symbols and
                 ((kind in ("gap", "execution") and k >= 2) or
                  (kind == "adaptive" and k > 1 and k not in GRID)), "invalid extra stress")
-        rows.append(row)
+        rows.append(dict(row))
     require(len(set(r["run_id"] for r in rows)) == len(rows), "reserved run_id")
     return rows
 
@@ -176,12 +191,19 @@ def _manifest(m, export=False):
         context["funding_line"] = m["funding_line"]
     context["budget"] = {k: m.get("risk_control", {}).get(k) for k in ("budget_status", "budget_pct")}
     challenges = challenge_schedule(m, tasks, symbols, missing)
-    context.update(fitted=m.get("fitted"), perturbations=m["perturbations"])
+    from walkforward import registration
+    registration(m, missing)
+    spec = m.get("walk_spec") or {}
+    windows = spec.get("windows") or []
+    active = windows[0]["start"] if windows else None
+    context.update(walk_spec=spec, fitted=m.get("fitted"), perturbations=m["perturbations"])
     plan_id = digest([context, m["bars"], tasks, challenges])
+    walk_id = digest([plan_id, "walk"])
     transformed = {}
     for task in tasks:
         hashes, directions, prices = {}, {}, {}
         task["plan_id"] = plan_id
+        walk_directions = {}
         for s in symbols:
             kind, level = task["kind"], task["level"]
             bars = markets[s]
@@ -191,12 +213,14 @@ def _manifest(m, export=False):
                 value = plan["targets"][level-1] if t else level
                 key = (s, kind, value)
                 if key not in transformed:
-                    prices_out, stats = transform(bars, assets[s], plan, value, t)
-                    transformed[key] = (digest(prices_out), prices_out if export else None, stats)
+                    observed = dict(up=0, down=0, max_up=0, max_down=0, first_up=None, first_down=None)
+                    prices_out, stats = transform(bars, assets[s], plan, value, t, active, observed)
+                    transformed[key] = (digest(prices_out), prices_out if export else None, stats, observed)
                     del prices_out
-                hashes[s], path, stats = transformed[key]
+                hashes[s], path, stats, observed = transformed[key]
                 if t:
                     directions[s] = dict(stats, points=value)
+                    walk_directions[s] = dict(observed if active else stats, points=value)
             else:
                 key = (s, "original")
                 if key not in transformed:
@@ -205,7 +229,7 @@ def _manifest(m, export=False):
                 hashes[s], path = transformed[key]
             if export:
                 prices[s] = path
-        task.update(market_id=digest(hashes), directions=directions)
+        task.update(market_id=digest(hashes), directions=directions, walk_directions=walk_directions)
         if export:
             task["prices"] = prices
     by_id = {t["run_id"]: t for t in tasks}
@@ -213,9 +237,10 @@ def _manifest(m, export=False):
     by_id["baseline"] = by_id["execution"]
     for task in challenges:
         parent = by_id[task["parent_id"]]
-        task.update(plan_id=plan_id, market_id=parent["market_id"], directions=parent["directions"])
+        task.update(plan_id=plan_id, market_id=parent["market_id"], directions=parent["directions"],
+                    walk_directions=parent["walk_directions"])
     summary = {s: dict(p["coverage"], target_id=p["target"]["plan_id"],
                        targets=p["target"]["targets"], anchor=assets[s]["anchor"]) for s, p in plans.items()}
-    return dict(plan_id=plan_id, tasks=tasks, challenges=challenges, perturbations=m["perturbations"],
+    return dict(plan_id=plan_id, walk_plan_id=walk_id, tasks=tasks, challenges=challenges, perturbations=m["perturbations"],
                 coverage=summary, missing=missing,
                 schedules=plans if export else None)

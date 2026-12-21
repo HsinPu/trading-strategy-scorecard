@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard v4.1.0
+# Trading Strategy Scorecard v4.2.0
 
 Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/scorecard.md) for Codex, Hermes, Claude Code, Gemini CLI, Copilot, Cursor and Aider. Run from skill/ or prefix scripts and templates with skill/ from this root.
 
@@ -9,5 +9,6 @@ Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/score
 - Keep both READMEs aligned by section. Check commands, CSV headers, profile names, scoring thresholds and link targets in both languages before publishing. Run the documented inline and split-file examples from a clean checkout. Check every archived citation and both exchange links against the previous release.
 - See [G](skill/references/resilience.md). Preserve grade caps and capital vetoes in CLI and library tests. Distinguish declared bounds, observed risk and independent engine reruns. Do not extrapolate a safe operating range.
 - Build a v4 manifest from original bars. Require five adaptive and five target levels plus gap and execution. Verify both close directions on every stressed asset. Use joint and single-asset reruns for portfolios. Retain both drawdown maxima, initial risks, source IDs and shortfall timing, including unselected runs.
-- Require a search log and the registered deployment and training perturbations. Check original, highest adaptive and every top target parent. Verify doubled total cost and actual additional one-bar and two-bar delays on each leg. Check all replay funding, including altered-parameter probes. Report total_complete against total_required.
+- Require a search log and the registered deployment and training perturbations. Check original, highest adaptive and every top target parent. Verify doubled total cost and actual additional one-bar and two-bar delays on each leg. Check all replay funding, including altered-parameter probes. Report dual.total_complete against dual.total_required.
+- Register the [walk-forward design](skill/references/walkforward.md) before any replay. Require the fixed and active ledgers, dated model IDs, module eligibility, pre-order risk distances and matching volatility measures. Keep the accounts separate until scoring each paired component. Inspect the E2 omissions and E1 module windows. Report the uncapped subtotal and any stage ceiling separately.
 - Preserve all verified details when no total is allowed. Use the original tag for old results. Keep the project synthetic engine distinct from external execution verification.

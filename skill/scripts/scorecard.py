@@ -19,6 +19,9 @@ def load(path, args):
     for name in TABLES:
         for filename in getattr(args, name, []) or []:
             m.setdefault(name, []).extend(csv_rows(name,filename))
+    if args.walk_intraday:
+        require("walk_account" in m, "walk_account required")
+        m["walk_account"].setdefault("intraday",[]).extend(csv_rows("intraday", args.walk_intraday))
     return m
 
 
@@ -50,6 +53,7 @@ def render(r):
              f"Review {s['live_decision']}",
              f"Status {r['status']}  Raw grade {s['raw_grade'] or '—'}  Validation {s['validation']}  "
              f"Confidence {s['confidence']}/100  Execution {s['execution']}"]
+    lines.append(f"Subtotal {s['uncapped_score']}  Score caps {s['score_caps']}")
     for k in ("veto","missing","notes","caps"):
         if r[k]:
             lines.append(k+"  "+json.dumps(r[k],ensure_ascii=False))
@@ -73,6 +77,12 @@ def render(r):
         lines.append(k+"  "+str(g[k]))
     for run in g["runs"] + g["challenges"]:
         lines.append(run["run_id"]+"  "+str({k:v for k,v in run.items() if k not in ("plan_id","market_id")}))
+    d = r["dual"]
+    lines.append(f"Combined coverage {d['total_complete']}/{d['total_required']}")
+    lines.append("Walk diagnostics  "+str(r["diagnostics"]))
+    if r["walk_resilience"]:
+        lines.append("Walk margins  "+str(r["walk_execution"]["margins"]))
+        lines.append("Walk stress  "+str(r["walk_resilience"]))
     return "\n".join(lines)
 
 
@@ -90,11 +100,12 @@ def main(argv=None):
         if name == "scenarios":
             flags.append("--target-runs")
         p.add_argument(*flags, action="append", metavar="CSV")
+    p.add_argument("--walk-intraday",metavar="CSV")
     p.add_argument("--plan",action="store_true",help="print schedules and engine paths as JSON")
     p.add_argument("--json",action="store_true")
     try:
         args = p.parse_args(argv)
-        require(len(args.metrics)==1 or not any(getattr(args,n) for n in TABLES),
+        require(len(args.metrics)==1 or not (args.walk_intraday or any(getattr(args,n) for n in TABLES)),
                 "batch mode requires self-contained bundles")
         if args.plan:
             require(len(args.metrics)==1,"one plan per call")

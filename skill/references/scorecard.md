@@ -1,4 +1,4 @@
-# 交易策略評分卡 v4.1.0
+# 交易策略評分卡 v4.2.0
 
 此版本把 33 個細項加總成 1,000 分。可信度、資格判定、評級上限和送審結論各自保留。所有示範數據均為合成。
 
@@ -18,7 +18,7 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 
 | 類別 | 輸入及判定 |
 | --- | --- |
-| 版本 | version 為 4.1.0，schema_version 為 4，max_score 為 1000。策略與凍結參數用 strategy_id、params_id，帳戶用 account。source 指向可稽核資料。name 僅供顯示。 |
+| 版本 | version 為 4.2.0，schema_version 為 4，max_score 為 1000。策略與凍結參數用 strategy_id、params_id，帳戶用 account。source 指向可稽核資料。name 僅供顯示。 |
 | 範圍 | start、end 為含首尾 UTC 記帳日期 YYYY-MM-DD。timezone 保存來源時區，所有事件時間用帶偏移的 ISO 8601，轉 UTC 後配對。商品交易場次依 start 與 session 分組，跨午夜不切盤。 |
 | 金額 | currency 是整個資料包的共同幣別，金額須由來源端完成換匯。unit 是對帳容許的最小貨幣單位。capital 是正期初本金。benchmark_pp 是年化百分點。costs、sizing 填具體假設。 |
 | 稽核 | costs_included、lookahead_checked、has_oos、params_frozen、rules_clear、known_bias 由可查證事實確認。frozen_at 為版本凍結時間。validation 記錄聲明，實際階段由證據重算。warnings 列未解除問題。 |
@@ -42,6 +42,32 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 | assets、bars、extra、scenarios | 詳見[重播與風險規格](resilience.md)。同一計畫的目標情境也可以 --target-runs 匯入。 |
 
 全期及各階段核對「期末含倉權益 − 期初含倉權益 − 淨入金」等於「已扣費平倉損益 ＋ 未平倉損益變動」。報告列實差、容許差及是否通過。全期對不上時先待補。跨界單保留金額及暴險，不進驗證期完整筆數。以 UTC 日曆日及同段有效交易同時達標判斷，獨立保留樣本 90 日 30 筆，前瞻 180 日 50 筆。已檢視的歷史前推仍歸歷史。
+
+## v4.2.0 雙帳評分
+
+以下是通用研究規則。門檻屬評分政策，無法推算未來獲利機率。以訓練及可交易時間確定分窗，不得按事後盈虧切分。欄位範例見[英文規格](walkforward.md)和[產生器](../scripts/demo.py)。
+
+### 先登記，後重播
+
+1. 固定帳沿用最外層，記錄選案過的定稿模型。另填 `walk_spec.source` 及 `volatility_source`，指向每次截斷訓練和下單前波動的原始證據。至少兩個連續的 windows，逐窗填字串 fold_id、model_id、train_end、start、end，日期與 walk 一一相符，末窗須到評估末日。模型可固定。每個標籤都要在該訓練截止日前可知。實體截斷重訓並比對模型與逐筆結果。
+2. modules 事先登記每個獨立進場模組的 id 和 bounds。逐欄指定含端點的 min、max 或字串清單 values。需訓練者不可省略範圍，固定規則可用空物件。範圍是可稽核的訓練資格，無法證明聯合分布一致。
+3. 兩本帳的 trades 均加 module_id、features、observed_at、stop_distance、volatility。features 與該模組 bounds 的欄位須完全相同，observed_at 不得晚於送單。距離與波動為同單位正數。無明確停損者須先證明等價初始風險距離的換算，無法證明就留缺。前推帳另依原訊號日填 fold_id，跨窗原倉沿用原模型。日期以 UTC 記帳。
+4. `walk_account` 內填 plan_id（用 walk_plan_id）、source、trades、equity、stress、base_exposures、base_shortfall、必要時 first_shortfall_at，以及完整 scenarios、challenges。前推帳從第一個測試窗開始，前一天設原本金。含倉重評需兩帳都有 intraday，可分用 --intraday 與 --walk-intraday。每窗測試 CAGR 用扣金流並計浮損變化的窗內淨利除以原本金，按 365.25 天年化。逐窗對回權益與成交，容許差額為 unit。
+5. 兩帳共用商品、執行清單與行情，槓桿分別計算。計畫雜湊只能核對登記內容，須另查實際採用的模型、訂單與截檔。缺必要證據不給總分，任一帳觸發否決優先。
+
+### 七項計分改動
+
+| 改動 | 公式與取值 |
+| --- | --- |
+| 前推為主 | A–C、D1、D3、D4、E4–E6 取 walk_baseline。D2、D5 使用固定帳候選池並保留選案折扣。 |
+| 績效衰退 | E2 取全窗 WFE 與逐次移除一組訓練及測試窗後 WFE 的最小值套曲線，剩餘訓練年化非正時該次取 0。再乘同測試期間按訊號日配對的費後淨利及每筆淨利兩種保留率較小值。各為 clip(前推 ÷ 定稿)，分母非正計 0。 |
+| 雙帳壓測 | 普通與極端 E3 各取較低，G1 取較低，G2、G3 每級比較合計後同取較差一帳，G4 四類分別取最低。G5 見下。F1 兩帳保證金均須通過。 |
+| 訓練覆蓋 | D3 的前推 SQN 曲線分乘兩帳各模組中最低的訓練範圍內成交占比。空模組取 0，覆蓋不足 100% 最高 B。 |
+| 停損與波動 | 兩帳依模組及商品各按事前波動、交易 ID 排序，首尾各取 floor(N/3) 筆。令 L、H 為兩組「停損距離 ÷ 波動」的中位數。G5 取兩帳風險漂移分較低者乘所有組最小的 min(L/H,H/L)。不足三筆或波動完全相同的組別取 0。 |
+| 進場模組 | E1 原正報酬窗占比曲線分乘最弱前推模組的獲利窗占比，空窗計未獲利。模組前推少於 30 筆、淨利非正或有定義的 PF 低於 1.10，該模組係數取 0。係數為 0 時最高 B。 |
+| 後續失效 | 已符合資格的獨立樣本外或前瞻期打平或虧損，總分最高 799、最高 B。仍獲利但 PF 低於 1.10，最高 849、最高 B+。揭露 summary.uncapped_score 和 score_caps，兩者取嚴。沒有達標的後續觀察不套數值上限，保留驗證階段限制。 |
+
+報告同列雙帳、前推分窗和模型、移除各窗後的效率、兩種保留率、每模組的筆數與費後成績、訓練範圍外成交、停損尺度及限制原因。重播以 dual.total_complete / dual.total_required 為準。舊報告保留原版本，版本或資料範圍不同的分數不可直接排名。
 
 ## 選案及重訓稽核
 
@@ -78,7 +104,7 @@ D2、D5 各按原曲線先算原分，再各乘 `1 − 0.25 × I(rounds ≥ 2 �
 | D5 | 過度擬合機率 PBO | 30 | pbo |
 | E1 | 前推獲利比例 | 40 | walk_forward_positive_ratio |
 | E2 | 前推效率 WFE | 25 | wfe |
-| E3 | 參數敏感度 | 35 | baseline.sensitivity |
+| E3 | 參數敏感度 | 35 | 兩帳 sensitivity |
 | E4 | 成本增加 | 30 | costs |
 | E5 | 市場環境 | 25 | regimes |
 | E6 | 蒙地卡羅模擬 | 25 | mc_dd95_pct |
@@ -102,7 +128,7 @@ A 至 E 的 17 條曲線保留 [anchors.py](../scripts/anchors.py) 的原始 95 
 - E5 先宣告 regimes 至少三個相斥市況，每筆須在訊號前或當時完成分類。25 × 費後獲利且至少 30 筆的組數 ÷ 全組數。空組留在分母。
 - E6 在 simulation 設 runs、seed、maintenance 金額。依交易次序做 1、5、10 筆區塊重抽，單筆版本計分。DD95 的 0、15、30、50、75% 對應 1、1、0.75、0.25、0，線性內插。此值乘 25，再乘 0.5 加四項補分的總和。DD99、虧損率、破產率、資金不足率的補分分別為 0.2、0.1、0.1、0.1 乘以 clip(1 − 觀測值 ÷ 對應門檻)，門檻依序為 100%、20%、5%、10%。
 - F1 至 F7 每項全部適用範圍均通過才取滿分。generic、stocks、txf、crypto_spot、crypto_perp、intraday、portfolio 的檢查清單見 [margin.py](../scripts/margin.py)。現股當沖使用 stocks 搭配 intraday 特性，保留現金限制。多商品自動併入共用資金、聯合回撤與相關性。可用 checklist(m) 列出所有範圍和欄名。
-- G 共 200 分，按[壓測規格](resilience.md)重播。所有情境仍在原帳戶計算。
+- G 共 200 分，按[壓測規格](resilience.md)重播。兩帳各自計算後合併。
 
 ## 資格、上限與判讀
 
@@ -112,7 +138,7 @@ A 至 E 的 17 條曲線保留 [anchors.py](../scripts/anchors.py) 的原始 95 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 原始等級 | A+ | A | A− | B+ | B | B− | C+ | C | D |
 
-歷史最高 B，獨立保留樣本最高 A−，前瞻最高 A+。達標驗證期的費後淨利非正時最高 B。所有上限同時套用，取最低且不扣總分。
+歷史最高 B，獨立保留樣本最高 A−，前瞻最高 A+。達標驗證期的費後淨利非正時最高 B。評級上限同時取最低，數值上限依前述後續失效規則。
 
 | 最高評級 | 觸發條件，符合任一項即適用 |
 | --- | --- |
@@ -122,7 +148,7 @@ A 至 E 的 17 條曲線保留 [anchors.py](../scripts/anchors.py) 的原始 95 
 | C | 最大單筆初始風險超過 10%、壓測回撤超過 40%、蒙地卡羅破產率達 5%、保證金試算超過權益，或 F1 實測未通過但未確認資金不足 |
 | D | 最大單筆初始風險超過 20%，或壓測回撤超過 60% |
 
-缺 DSR、PBO、F6、F7 或 G1 執行查驗，只把對應貢獻設為零，保留原值未知。未知和已測失敗分列。可信度另計 100 分。統計證據 15 欄占 30、全部事前情境完成比例（total_complete / total_required）占 10、7 項執行的證據完整度占 20、凍結 10、樣本每 10 筆 1 分最高 10、階段 5／15／20。已測失敗也算有證據。缺選案稽核時 DSR、PBO 不列入統計覆蓋，缺完整 E3 時參數敏感度不列入。execution 的 source 省略、null 或空白均視為未查驗。
+缺 DSR、PBO、F6、F7 或 G1 執行查驗，只把對應貢獻設為零，保留原值未知。未知和已測失敗分列。可信度另計 100 分。統計證據 15 欄占 30、全部事前情境完成比例（dual.total_complete / dual.total_required）占 10、7 項執行的證據完整度占 20、凍結 10、前推樣本每 10 筆 1 分最高 10、階段 5／15／20。已測失敗也算有證據。缺選案稽核時 DSR、PBO 不列入統計覆蓋，缺完整 E3 時參數敏感度不列入。execution 的 source 省略、null 或空白均視為未查驗。
 
 只有 scored 且總分至少 850、最終至少 A−、前瞻達標、所有適用執行查驗通過、無任何額外限制或待解警訊，才可交人工審查。其餘按原因回報 not_ready 或 insufficient_evidence。任何輸出都不授權交易。
 

@@ -1,5 +1,5 @@
 {
-  "version": "4.1.0",
+  "version": "4.2.0",
   "schema_version": 4,
   "max_score": 1000,
   "name": null,
@@ -40,5 +40,23 @@
     "source": null
   },
   "perturbations": [],
-  "challenges": []
+  "challenges": [],
+  "walk_spec": {
+    "windows": [],
+    "modules": [],
+    "source": null,
+    "volatility_source": null
+  },
+  "walk_account": {
+    "plan_id": null,
+    "source": null,
+    "base_shortfall": null,
+    "base_exposures": {},
+    "trades": [],
+    "equity": [],
+    "intraday": [],
+    "scenarios": [],
+    "challenges": [],
+    "stress": []
+  }
 }

@@ -45,15 +45,37 @@ class ReleaseTests(unittest.TestCase):
         r = score(m)
         self.assertEqual(r["resilience"]["total_complete"],19)
         self.assertIn("Passed",render(r).splitlines()[1])
-        self.assertIn("928.87/1000",render(r).splitlines()[1])
+        self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(38,38))
+        self.assertIn("922.67/1000",render(r).splitlines()[1])
 
     def test_portfolio_and_reference_points(self):
         r=score(generate(("txf","crypto_spot")))
         self.assertEqual(r["status"],"scored")
         self.assertEqual((r["resilience"]["total_required"],r["resilience"]["total_complete"]),(35,35))
-        self.assertAlmostEqual(r["total"],940.3242314513735)
+        self.assertAlmostEqual(r["total"],933.9535936321971)
         self.assertEqual(len(r["execution"]["margins"]),36)
+        self.assertEqual(len(r["walk_execution"]["margins"]),36)
+        self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(70,70))
         self.assertEqual(r["resilience"]["coverage"]["X1"]["targets"],[2,4,6,8,10])
+
+    def test_guides_and_references(self):
+        import re
+        guides=[(ROOT/name).read_text(encoding="utf8") for name in ("README.md","README.zh-TW.md")]
+        archive={"docs/references/"+p.name for p in (ROOT/"docs/references").iterdir() if p.is_file()}
+        self.assertEqual(len(archive),16)
+        for guide in guides:
+            self.assertEqual(len(re.findall(r"^### [1-7] · ",guide,re.M)),7)
+            links=re.findall(r"\]\(([^)]+)\)",guide)
+            self.assertEqual({x for x in links if x.startswith("docs/references/")},archive)
+            self.assertEqual(len({x for x in links if "taifex.com.tw/" in x}),2)
+            for link in links:
+                if "://" not in link and not link.startswith("#"):
+                    self.assertTrue((ROOT/link.split("#")[0]).exists(),link)
+            for token in ("922.67","walk_plan_id","diagnostics.deterioration","799","849",
+                          "stop_distance","dual.total_complete","summary.uncapped_score"):
+                self.assertIn(token,guide)
+        for pattern in (r"^```powershell\n([\s\S]*?)\n```", r"\]\((https?://[^)]+)\)",r'<a id="([^"]+)">'):
+            self.assertEqual(re.findall(pattern,guides[0],re.M),re.findall(pattern,guides[1],re.M))
 
     def test_feedback_and_compound_veto_in_text(self):
         m = generate()
