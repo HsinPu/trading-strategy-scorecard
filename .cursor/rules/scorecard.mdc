@@ -1,5 +1,5 @@
 ---
-description: Trading Strategy Scorecard v4.2.0
+description: Trading Strategy Scorecard v4.3.0
 globs:
 alwaysApply: true
 ---
@@ -9,3 +9,5 @@ Follow AGENTS.md and skill/SKILL.md. Reconcile before scoring. Require all adapt
 Check the selection log, matched regular and extreme parameter replays, realized losses and the four G4 categories. Include all challenge evidence and account for actual funding events.
 
 Require a fixed ledger and a walk-forward ledger on the same prices. Check the registered windows, order timing, per-module training bounds, stop scale and leave-one-window-out efficiency. Report dual coverage, stage caps and the uncapped subtotal.
+
+Check review_plan batches, selection replays, deployed training samples, inverse and rotation runs, observed volatility, extreme coverage, recent windows and platform costs. Distinguish numeric ceilings from grade limits. See the installed skill/references/review.en.md.

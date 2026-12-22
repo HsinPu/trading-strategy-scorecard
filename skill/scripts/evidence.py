@@ -47,6 +47,10 @@ def cohorts(m, ledger, trades, notes):
         independent = (s["unused"] and m.get("params_frozen") is True and
                        s["first_seen_at"] > m["frozen_at"] and
                        all(s[k] == m.get(k) for k in ("params_id", "strategy_id")))
+        used = (m.get("review_plan") or {}).get("used_through")
+        independent = independent and bool(used) and start>used
+        if used and start<=used:
+            notes.append(name+" overlaps model selection")
         if name == "forward":
             independent = independent and start > m["frozen_at"][:10] and s["first_seen_at"][:10] >= start
         min_days, minimum = (90, 30) if name == "untouched" else (180, 50)

@@ -1,5 +1,10 @@
 # Changelog · 版本紀錄
 
+## v4.3.0
+
+- [Eight evidence checks](skill/references/review.en.md) cover validation ceilings, search reuse, nested selection, deployed samples, market direction and volatility, stress coverage, recent outcomes and platform costs. Regenerate both ledgers and plans. The 33 weights are unchanged.
+- [八項改進](skill/references/review.md)涵蓋驗證上限、選案重用、逐窗重選、正式條件樣本、方向與波動、極端覆蓋、近期表現及平台成本。保留 33 項配分，須重建雙帳和壓測計畫。見[驗收紀錄](docs/acceptance-v4.3.md)。
+
 ## v4.2.0
 
 - The walk-forward ledger supplies the main performance scores. Matched net and per-trade retention and leave-one-window-out efficiency adjust E2. Both accounts must complete every stress replay.

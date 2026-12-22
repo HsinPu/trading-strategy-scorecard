@@ -1,6 +1,6 @@
-# 交易策略評分卡 v4.2.0
+# 交易策略評分卡 v4.3.0
 
-此版本把 33 個細項加總成 1,000 分。可信度、資格判定、評級上限和送審結論各自保留。所有示範數據均為合成。
+滿分 1,000。33 個細項先加總，正式分數再取小計及所有適用上限中的最低值。先讀[八項證據與計分規則](review.md)或 [English](review.en.md)。可信度、資格判定、評級上限和送審結論各自保留。所有示範數據均為合成。
 
 ## 輸入順序
 
@@ -11,14 +11,14 @@
 5. 可拆成 CSV，與內嵌表取聯集。同鍵同內容只計一次，重複鍵衝突、非有限值、重複表頭、反向時間與錯配計畫均為錯誤。CSV 內的布林、陣列、數值、物件使用 JSON 字面值，空格位用空欄。識別碼及日期為純文字。禁止執行輸入內的程式。
 
 ```text
-python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/assets.csv --bars sample/bars.csv --equity sample/equity.csv --trades sample/trades.csv --execution sample/execution.csv --walk sample/walk.csv --stress sample/stress.csv --candidates sample/candidates.csv --stages sample/stages.csv --scenarios sample/scenarios.csv --perturbations sample/perturbations.csv --challenges sample/challenges.csv --json
+python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/assets.csv --bars sample/bars.csv --equity sample/equity.csv --trades sample/trades.csv --execution sample/execution.csv --walk sample/walk.csv --stress sample/stress.csv --candidates sample/candidates.csv --stages sample/stages.csv --scenarios sample/scenarios.csv --perturbations sample/perturbations.csv --challenges sample/challenges.csv --platform-costs sample/platform_costs.csv --json
 ```
 
 ## 設定與記帳
 
 | 類別 | 輸入及判定 |
 | --- | --- |
-| 版本 | version 為 4.2.0，schema_version 為 4，max_score 為 1000。策略與凍結參數用 strategy_id、params_id，帳戶用 account。source 指向可稽核資料。name 僅供顯示。 |
+| 版本 | version 為 4.3.0，schema_version 為 4，max_score 為 1000。策略與凍結參數用 strategy_id、params_id，帳戶用 account。source 指向可稽核資料。name 僅供顯示。 |
 | 範圍 | start、end 為含首尾 UTC 記帳日期 YYYY-MM-DD。timezone 保存來源時區，所有事件時間用帶偏移的 ISO 8601，轉 UTC 後配對。商品交易場次依 start 與 session 分組，跨午夜不切盤。 |
 | 金額 | currency 是整個資料包的共同幣別，金額須由來源端完成換匯。unit 是對帳容許的最小貨幣單位。capital 是正期初本金。benchmark_pp 是年化百分點。costs、sizing 填具體假設。 |
 | 稽核 | costs_included、lookahead_checked、has_oos、params_frozen、rules_clear、known_bias 由可查證事實確認。frozen_at 為版本凍結時間。validation 記錄聲明，實際階段由證據重算。warnings 列未解除問題。 |
@@ -31,7 +31,9 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 | --- | --- |
 | equity | date、equity、flow、open_pnl。首列是起始日前一天的本金，逐日無缺口。flow 為該日淨入金，open_pnl 為當日未平倉損益水位。使用扣累計金流的固定本金帳計日報酬，不套用外部資金的投資績效口徑。 |
 | intraday | at、equity。合併原日終與盤中含倉權益，假定當日金流已先發生。同步重算最大回撤、最長未回高月數、Calmar、G3 的兩個分母。保留原日終結果。 |
-| trades | trade_id、symbol、signal_at、order_at、entry_at、exit_at、pnl、fees、risk、regime、classified_at。每筆完整平倉一列，拆單先按交易合併。pnl 已扣費，fees 用於核對，risk 為實際成交的正初始風險金額。 |
+| platform_costs | 固定帳平台逐筆或分期對帳。使用 [CSV 範本](../templates/platform-costs-template.csv) 與 cost_spec，詳見[成本](review.md#8-平台成本)。 |
+| selection_replays | 每個訓練窗提供行情指紋、候選、正式模組單獨與合併帳。使用 [CSV 範本](../templates/selection-replays-template.csv)。 |
+| trades | trade_id、symbol、signal_at、order_at、entry_at、exit_at、pnl、gross、units、fees、slippage、risk、regime、classified_at。有成交額費率時另填 turnover。每筆完整平倉一列，拆單先按交易合併。pnl 已扣費，fees 用於核對，risk 為實際成交的正初始風險金額。 |
 | perturbations | 每個擾動填唯一 variant、scope（deployment 或 training）、change。部署擾動必填，需訓練的策略亦須列重訓。完整申報範圍應能對回研究紀錄。 |
 | challenges | 以 parent_id 對應原行情或極端情境。逐筆、權益、資金、成本、雙邊延遲等見[重播規格](resilience.md)。 |
 | candidates | date 加每個候選的每日小數報酬。須含受評路徑。DSR 保留試驗次數，PBO 用相異路徑，8／10／12／14 區塊並列，12 區塊計分。 |
@@ -43,7 +45,7 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 
 全期及各階段核對「期末含倉權益 − 期初含倉權益 − 淨入金」等於「已扣費平倉損益 ＋ 未平倉損益變動」。報告列實差、容許差及是否通過。全期對不上時先待補。跨界單保留金額及暴險，不進驗證期完整筆數。以 UTC 日曆日及同段有效交易同時達標判斷，獨立保留樣本 90 日 30 筆，前瞻 180 日 50 筆。已檢視的歷史前推仍歸歷史。
 
-## v4.2.0 雙帳評分
+## v4.3.0 雙帳評分
 
 以下是通用研究規則。門檻屬評分政策，無法推算未來獲利機率。以訓練及可交易時間確定分窗，不得按事後盈虧切分。欄位範例見[英文規格](walkforward.md)和[產生器](../scripts/demo.py)。
 
@@ -55,14 +57,14 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 4. `walk_account` 內填 plan_id（用 walk_plan_id）、source、trades、equity、stress、base_exposures、base_shortfall、必要時 first_shortfall_at，以及完整 scenarios、challenges。前推帳從第一個測試窗開始，前一天設原本金。含倉重評需兩帳都有 intraday，可分用 --intraday 與 --walk-intraday。每窗測試 CAGR 用扣金流並計浮損變化的窗內淨利除以原本金，按 365.25 天年化。逐窗對回權益與成交，容許差額為 unit。
 5. 兩帳共用商品、執行清單與行情，槓桿分別計算。計畫雜湊只能核對登記內容，須另查實際採用的模型、訂單與截檔。缺必要證據不給總分，任一帳觸發否決優先。
 
-### 七項計分改動
+### 雙帳基礎規則
 
 | 改動 | 公式與取值 |
 | --- | --- |
 | 前推為主 | A–C、D1、D3、D4、E4–E6 取 walk_baseline。D2、D5 使用固定帳候選池並保留選案折扣。 |
-| 績效衰退 | E2 取全窗 WFE 與逐次移除一組訓練及測試窗後 WFE 的最小值套曲線，剩餘訓練年化非正時該次取 0。再乘同測試期間按訊號日配對的費後淨利及每筆淨利兩種保留率較小值。各為 clip(前推 ÷ 定稿)，分母非正計 0。 |
+| 績效衰退 | E2 取全窗 WFE 與逐次移除一組訓練及測試窗後 WFE 的最小值套曲線，剩餘訓練年化非正時該次取 0。再乘同測試期間按訊號日配對的費後淨利及每筆淨利兩種保留率較小值。各為 clip(前推 ÷ 定稿)，分母非正計 0。歷史重建另將 E2 設為 0。 |
 | 雙帳壓測 | 普通與極端 E3 各取較低，G1 取較低，G2、G3 每級比較合計後同取較差一帳，G4 四類分別取最低。G5 見下。F1 兩帳保證金均須通過。 |
-| 訓練覆蓋 | D3 的前推 SQN 曲線分乘兩帳各模組中最低的訓練範圍內成交占比。空模組取 0，覆蓋不足 100% 最高 B。 |
+| 訓練覆蓋 | D3 的前推 SQN 曲線分乘兩帳最小的範圍內成交占比及各啟用模組中最低的訓練合格窗比率兩者中較小值。空模組取 0，覆蓋不足 100% 最高 B。 |
 | 停損與波動 | 兩帳依模組及商品各按事前波動、交易 ID 排序，首尾各取 floor(N/3) 筆。令 L、H 為兩組「停損距離 ÷ 波動」的中位數。G5 取兩帳風險漂移分較低者乘所有組最小的 min(L/H,H/L)。不足三筆或波動完全相同的組別取 0。 |
 | 進場模組 | E1 原正報酬窗占比曲線分乘最弱前推模組的獲利窗占比，空窗計未獲利。模組前推少於 30 筆、淨利非正或有定義的 PF 低於 1.10，該模組係數取 0。係數為 0 時最高 B。 |
 | 後續失效 | 已符合資格的獨立樣本外或前瞻期打平或虧損，總分最高 799、最高 B。仍獲利但 PF 低於 1.10，最高 849、最高 B+。揭露 summary.uncapped_score 和 score_caps，兩者取嚴。沒有達標的後續觀察不套數值上限，保留驗證階段限制。 |
@@ -138,7 +140,7 @@ A 至 E 的 17 條曲線保留 [anchors.py](../scripts/anchors.py) 的原始 95 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 原始等級 | A+ | A | A− | B+ | B | B− | C+ | C | D |
 
-歷史最高 B，獨立保留樣本最高 A−，前瞻最高 A+。達標驗證期的費後淨利非正時最高 B。評級上限同時取最低，數值上限依前述後續失效規則。
+歷史最高 B，獨立保留樣本最高 A−，前瞻最高 A+。達標驗證期的費後淨利非正時最高 B。評級上限同時取最低，數值上限合併[新版限制](review.md)與前述後續失效規則。
 
 | 最高評級 | 觸發條件，符合任一項即適用 |
 | --- | --- |
@@ -152,7 +154,7 @@ A 至 E 的 17 條曲線保留 [anchors.py](../scripts/anchors.py) 的原始 95 
 
 只有 scored 且總分至少 850、最終至少 A−、前瞻達標、所有適用執行查驗通過、無任何額外限制或待解警訊，才可交人工審查。其餘按原因回報 not_ready 或 insufficient_evidence。任何輸出都不授權交易。
 
-結果須列 `baseline.selection_audit` 的原始分、扣分及來源，`baseline.sensitivity` 的最差情境與失格組，`resilience.actual_risk` 的計畫分與三項最差值，以及 `resilience.g4_points`、`worst_g4` 與 `challenges` 的各項證據。v4.0.0 的原始成績保留於該版本。禁止只改 version 沿用舊情境或跨版本產生可比分差。
+先列 `summary.scope`、`capped_by`、`review` 的選案、逐窗訓練、平台成本、情境品質、真實高波動與兩帳滾動警訊。結果須列 `baseline.selection_audit` 的原始分、扣分及來源，`baseline.sensitivity` 的最差情境與失格組，`resilience.actual_risk` 的計畫分與三項最差值，以及 `resilience.g4_points`、`worst_g4` 與 `challenges` 的各項證據。v4.0.0 的原始成績保留於該版本。禁止只改 version 沿用舊情境或跨版本產生可比分差。
 
 ## 評分總結
 
@@ -160,7 +162,9 @@ A 至 E 的 17 條曲線保留 [anchors.py](../scripts/anchors.py) 的原始 95 
 
 | 策略判定 | 正式得分（滿分 1,000） | 百分制（滿分 100） | 最終評級 | 實盤人工審查 |
 |---|---|---|---|---|
-| **通過** | **943.85** | **94.385** | A | 可送審 |
+| **未通過（待補驗）** | **749** | **74.9** | B− | 不可送審 |
+
+內附合成範例在兩棒延遲時交易筆數不足。即使其他項目表現好，仍受壓測限制。
 
 緊接著用一句話說明主因。優先列否決原因，再列缺少的證據或未達的條件。若資金不足且有紀錄，列出情境、首次觸線時間、當時權益、資金線及缺口。另起一行標示驗證階段及「驗證可信度」，再列各層、細項、原始等級、評級限制與查核依據。
 

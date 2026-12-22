@@ -7,6 +7,7 @@ from evidence import baseline
 from inputs import AUDIT, CONTEXT, VERSION, digest, normalize
 from margin import execution
 from replays import _manifest
+from review import policy
 from walkforward import walk_evidence, paired, stage_ceiling
 from resilience import LABELS, assess, clip
 
@@ -158,7 +159,8 @@ def decision(status, total, final, caps, phase, failed, notes):
 def comparison_key(m):
     fields = [k for k in CONTEXT if k not in ("strategy_id","params_id","frozen_at","source")]
     settings = {k:m.get(k) for k in fields+["version","assets","extra","regimes","simulation","portfolio"]}
-    settings.update(walk_spec=m.get("walk_spec"), intraday=bool(m["intraday"]))
+    settings.update(walk_spec=m.get("walk_spec"), intraday=bool(m["intraday"]),
+                    review_plan=m.get("review_plan"),cost_spec=m.get("cost_spec"))
     settings.update(perturbations=m["perturbations"], fitted=m.get("fitted"),
                     selection={k:v for k,v in (m.get("selection_audit") or {}).items() if k!="source"})
     settings.update(funding_line=m.get("funding_line"),weights=POINTS, bars=digest(m["bars"]), risk={k:v for k,v in
@@ -221,6 +223,16 @@ def _score_normalized(m, plan):
         for key in ("failed","unknown"):
             f[key] = sorted(set(f[key]+wf[key]))
         f["state"] = "failed" if f["failed"] else "incomplete" if f["unknown"] else "passed"
+    review = policy(m,plan,b,g,wg,checks,missing)
+    training = review["training"]
+    if review["costs"]["state"]!="platform":
+        for execution_report in (f,wf):
+            if execution_report and execution_report["values"]["F6"] is True:
+                execution_report["values"]["F6"] = None
+                execution_report["items"]["F6"].append(dict(scope="account",check="platform cost reconciliation",
+                                                            source="cost_spec",result=None))
+                execution_report["unknown"] = sorted(set(execution_report["unknown"]+["F6"]))
+                execution_report["state"] = "failed" if execution_report["failed"] else "incomplete"
     if checks.get("coverage",1)<1:
         notes.append("signals outside registered training support or absent module")
     if checks and checks["walk"]["reliability"]==0:
@@ -275,12 +287,13 @@ def _score_normalized(m, plan):
                 factor = None
                 if checks:
                     if code=="D3":
-                        factor = checks["coverage"]
+                        if training["supported_ratio"] is not None:
+                            factor = min(checks["coverage"],training["supported_ratio"])
                     if code=="E1":
                         factor = checks["walk"]["reliability"]
                     if code=="E2" and checks.get("deterioration") and raw is not None:
                         data = checks["deterioration"]
-                        factor = data["factor"]
+                        factor = data["factor"]*int(training["full_selection"])
                         points = curve_score(code,min(raw,*data["omit_wfe"].values()))
                 raw = dict(metric=raw,factor=factor,before_factor=points)
                 points = None if None in (factor,points) else factor*points
@@ -316,6 +329,8 @@ def _score_normalized(m, plan):
     if checks and checks["walk"]["reliability"]==0:
         caps["walk module"] = "B"
     point_caps = stage_ceiling(b["stages"])
+    point_caps.update(review["point_caps"])
+    caps.update(review["grade_caps"])
     subtotal = None
     total = raw_grade = final = percent = None
     if status == "scored":
@@ -338,13 +353,15 @@ def _score_normalized(m, plan):
     decision_code, reasons = decision(status,total,final,caps,b["phase"],f["failed"],notes)
     if g["limit_verified"] is False:
         decision_code = "not_ready"
-    summary = dict(uncapped_score=subtotal,score_caps=point_caps,overall_score=total,max_score=1000,score_percent=percent,raw_grade=raw_grade,
+    summary = dict(scope="research_only" if b["phase"]=="historical" or not training["full_selection"] else b["phase"],
+                   capped_by=[k for k,v in point_caps.items() if total is not None and total==v and total<subtotal],
+                   uncapped_score=subtotal,score_caps=point_caps,overall_score=total,max_score=1000,score_percent=percent,raw_grade=raw_grade,
                    quality_grade=final,caps=caps,confidence=confidence,validation=b["phase"],
                    execution=f["state"],resilience=layers["G"],live_decision=decision_code,
                    review_reasons=list(dict.fromkeys(reasons+veto+missing)))
     return dict(version=VERSION,schema_version=4,name=m.get("name"),status=status,summary=summary,total=total,
                 raw_grade=raw_grade,grade=final,confidence=confidence,coverage=coverage,
                 caps=caps,notes=notes,missing=sorted(set(missing)),veto=sorted(set(veto)),items=items,
-                layers=layers,scores=scores,baseline=b,execution=f,resilience=g,
+                layers=layers,scores=scores,baseline=b,execution=f,resilience=g,review=review,
                 walk_baseline=wb,walk_resilience=wg,walk_execution=wf,diagnostics=checks,dual=dual,
-                context={k:m.get(k) for k in CONTEXT + AUDIT + ["assets","funding_line","regimes","risk_control","fitted","perturbations","selection_audit"]},comparison_key=comparison_key(m))
+                context={k:m.get(k) for k in CONTEXT + AUDIT + ["assets","funding_line","regimes","risk_control","fitted","perturbations","selection_audit","review_plan","cost_spec"]},comparison_key=comparison_key(m))

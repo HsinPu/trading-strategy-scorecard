@@ -33,13 +33,14 @@ class InterfaceTests(unittest.TestCase):
     def test_cli_csv_json_and_text(self):
         direct=score(self.bundle)
         for args in [[self.path],[self.root/"settings.json",*[v for p in sorted(self.root.glob("*.csv"))
-                                                            for v in ("--"+p.stem,p)]]]:
+                                                            for v in ("--"+p.stem.replace("_","-"),p)]]]:
             proc=cli(*args,"--json")
             self.assertEqual(proc.returncode,0,proc.stderr)
             self.assertEqual(json.loads(proc.stdout),direct)
         self.assertEqual(cli(self.path).stdout.strip(),render(direct))
-        self.assertEqual(direct["summary"]["live_decision"],"manual_review")
-        self.assertAlmostEqual(direct["total"],922.674546385154)
+        self.assertEqual(direct["summary"]["live_decision"],"insufficient_evidence")
+        self.assertEqual(direct["total"],749)
+        self.assertAlmostEqual(direct["summary"]["uncapped_score"],922.674546385154)
         self.assertEqual(len(direct["baseline"]["selection"]["trial_sharpes_daily"]),3)
         self.assertEqual(direct["baseline"]["selection"]["paths"],2)
 
@@ -47,7 +48,7 @@ class InterfaceTests(unittest.TestCase):
         r=cli(self.path,"--plan")
         self.assertEqual(r.returncode,0,r.stderr)
         out=json.loads(r.stdout)
-        self.assertEqual(len(out["tasks"]),12)
+        self.assertEqual(len(out["tasks"]),14)
         self.assertEqual(out["plan_id"],score(self.bundle)["resilience"]["plan_id"])
         self.assertNotEqual(out["plan_id"],out["walk_plan_id"])
         self.assertEqual(out["walk_plan_id"],self.bundle["walk_account"]["plan_id"])
@@ -57,8 +58,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(out["challenges"][0]["parent_id"], "baseline")
 
     def test_legacy_invalid(self):
-        for content in ('{"version":"3.4.0"}','{"version":"4.0.0"}','{"version":"4.1.0"}','{"version":"4.2.0","version":"4.2.0"}',
-                        '{"version":"4.2.0","capital":NaN}','{"version":"4.2.0","rules_clear":1}'):
+        for content in ('{"version":"3.4.0"}','{"version":"4.0.0"}','{"version":"4.1.0"}','{"version":"4.2.0"}','{"version":"4.3.0","version":"4.3.0"}',
+                        '{"version":"4.3.0","capital":NaN}','{"version":"4.3.0","rules_clear":1}'):
             self.path.write_text(content,encoding="utf8")
             r=cli(self.path,"--json")
             self.assertEqual((r.returncode,json.loads(r.stderr)["status"]),(2,"invalid"))
@@ -111,7 +112,7 @@ class InterfaceTests(unittest.TestCase):
         missing=cli(self.path,"--walk-intraday",ledger,"--json")
         self.assertEqual(missing.returncode,1)
         r=json.loads(missing.stdout)
-        self.assertEqual(r["dual"]["total_complete"],37)
+        self.assertEqual(r["dual"]["total_complete"],41)
         self.assertIsNone(r["total"])
 
     def test_batch(self):

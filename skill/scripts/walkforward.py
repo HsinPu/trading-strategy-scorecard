@@ -134,8 +134,15 @@ def modules_report(trades, bounds, windows, active, missing):
 
 def deterioration(m, w, windows, missing):
     ledger = {r["date"]:r for r in w["equity"]}
-    if not ledger or not m["walk"]:
+    if not all(m.get(k) for k in ("capital","unit")) or not ledger or not m["walk"]:
         missing.append("paired fold ledger")
+        return {}
+    if any(not account["trades"] or any(not t.get("signal_at") or not t.get("exit_at") or
+            t.get("pnl") is None for t in account["trades"]) for account in (m,w)):
+        missing.append("paired trade net and timestamps")
+        return {}
+    if any(any(k not in fold for k in ("train_end","start","end","is_cagr","oos_cagr")) for fold in m["walk"]):
+        missing.append("paired fold values")
         return {}
     require(len(windows)==len(m["walk"]), "walk fold count")
     data = []
@@ -207,6 +214,7 @@ def walk_evidence(m, plan, missing, veto, notes):
         evidence[key] = modules_report(account["trades"],bounds,windows,key=="walk",missing)
     evidence["coverage"] = min(evidence[k]["coverage"] for k in ("fixed","walk"))
     evidence["stop_factor"] = min(evidence[k]["stop_factor"] for k in ("fixed","walk"))
+    evidence["_normalized_trades"] = w["trades"]
     return wb,wf,wg,evidence
 
 

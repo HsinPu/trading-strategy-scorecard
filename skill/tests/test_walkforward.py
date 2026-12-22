@@ -23,8 +23,8 @@ class ForwardTests(unittest.TestCase):
     def test_sources_and_accounting(self):
         r = score(self.m)
         self.assertEqual(r["status"],"scored")
-        self.assertEqual(r["dual"]["total_complete"],38)
-        self.assertEqual(r["dual"]["total_required"],38)
+        self.assertEqual(r["dual"]["total_complete"],42)
+        self.assertEqual(r["dual"]["total_required"],42)
         for key,item in r["items"].items():
             if key[0] in "ABC":
                 self.assertEqual(item["source"],"walk")
@@ -41,6 +41,8 @@ class ForwardTests(unittest.TestCase):
         # Improve the fixed development fit only, leaving every walk fill unchanged.
         t=self.m["trades"][-1]
         t["pnl"]+=2000
+        t["gross"]+=2000
+        self.m["platform_costs"][-1].update(pnl=t["pnl"],gross=t["gross"])
         self.m["equity"][-1]["equity"]+=2000
         self.m["candidates"]=[]
         result=score(self.m)
@@ -55,7 +57,7 @@ class ForwardTests(unittest.TestCase):
             score(self.m)
         self.w["scenarios"].pop(0)
         r=score(self.m)
-        self.assertEqual(r["dual"]["total_complete"],37)
+        self.assertEqual(r["dual"]["total_complete"],41)
         self.assertIsNone(r["total"])
         self.w["trades"][0]["fold_id"]="unknown"
         with self.assertRaisesRegex(ValueError,"fold"):
@@ -116,12 +118,16 @@ class ForwardTests(unittest.TestCase):
             last=m["equity"][-1]
             delta=last["equity"]-m["equity"][200]["equity"]-net
             m["trades"][-1]["pnl"]-=delta
+            t=m["trades"][-1]
+            t["gross"]-=delta
+            m["platform_costs"][-1].update(pnl=t["pnl"],gross=t["gross"])
             last["equity"]-=delta
             m["candidates"]=[]
             r=score(m)
             self.assertTrue(r["baseline"]["stages"][stage["stage_id"]]["eligible"])
             self.assertIn(cap,r["summary"]["score_caps"].values())
-            self.assertEqual(r["total"],min(cap,r["summary"]["uncapped_score"]))
+            self.assertEqual(r["summary"]["score_caps"]["fixed rolling failure 30/50"],749)
+            self.assertEqual(r["total"],min(749,cap,r["summary"]["uncapped_score"]))
             self.assertNotEqual(r["summary"]["live_decision"],"manual_review")
 
 

@@ -3,6 +3,7 @@ import math
 from statistics import median
 
 from adaptive import GRID
+from paths import ALTERNATIVES
 from inputs import instant, require, number, label, boolean, unique, utc
 from challenges import apply_challenges, check_frictions, clip, realized
 from replays import _manifest
@@ -96,6 +97,8 @@ def replay(row, task, m, missing, veto):
     if "source" not in row:
         issues.append("source")
     for s, d in task["directions"].items():
+        if not d.get("usable",True):
+            issues.append(s+" invalid target path")
         for side in ("up", "down"):
             if not d[side]:
                 issues.append(s+" "+side)
@@ -162,8 +165,9 @@ def stage_points(run, baseline, minimum, limit, history, threshold):
     thin = run["trades"] < minimum
     over = run["max_risk_pct"] > limit if limit is not None else None
     retention = clip(run["net"]/baseline) if baseline is not None and baseline > 0 else None
-    g2 = None if retention is None or over is None else 0 if thin or over else 5*retention
-    g3 = None if history is None else (0 if thin else
+    invalid = run.get("invalid_prices",False)
+    g2 = None if retention is None or over is None else 0 if thin or over or invalid else 5*retention
+    g3 = None if history is None else (0 if thin or invalid else
           4*clip(1-run["worst"]/threshold)+2*clip(1-history/threshold))
     return dict(thin=thin, over_limit=over, retention=retention, along_path=history, threshold=threshold,
                 G2=g2, G3=g3, combined=g2+g3 if None not in (g2,g3) else None)
@@ -190,6 +194,9 @@ def aggregate(rows, n, baseline, dd, risk, budget, verified, compounds=()):
     g4 = {"gap": [], "execution": []}
     for row in sorted(rows, key=lambda r: (r["kind"], r["level"], r["run_id"])):
         kind, level = row["kind"], row["level"]
+        if kind in ALTERNATIVES:
+            row["thin"] = row.get("trades",0)<minimum
+            continue
         if kind in g4:
             if not row["issues"] and baseline is not None and baseline > 0:
                 row["thin"] = row["trades"] < minimum
@@ -283,6 +290,11 @@ def assess(m, base, missing, veto, plan=None):
                 rows.append(dict(task, issues=["missing replay"]))
             else:
                 checked = replay(row, task, m, missing, veto)
+                parent = task.get("parent_id",rid)
+                tag = "walk" if plan["plan_id"]==plan["walk_plan_id"] else "fixed"
+                details = plan.get("price_checks",{}).get(parent,{})
+                checked["price_checks"] = {s:stats[tag] for s,stats in details.items()}
+                checked["invalid_prices"] = any(v["nonpositive"] for v in checked["price_checks"].values())
                 if not base.get("trades"):
                     checked["issues"].append("baseline trade count")
                 rows.append(checked)
@@ -298,7 +310,8 @@ def assess(m, base, missing, veto, plan=None):
         missing.append("risk thirds")
     if not base.get("trades"):
         result["minimum"] = None
-    active = [r["level"] for r in rows if r["kind"] == "adaptive" and r.get("trades")]
+    active = [r["level"] for r in rows if r["kind"]=="adaptive" and not r["issues"] and not r.get("invalid_prices") and
+              r.get("trades",0)>=(result["minimum"] or 30)]
     for c in plan["coverage"].values():
         c["range_limit"] = max((v["minimum"] for v in c["levels"] if v["level"] in active), default=1)
     bound = min((c["range_limit"] for c in plan["coverage"].values()), default=1)

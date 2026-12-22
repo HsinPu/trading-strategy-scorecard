@@ -1,6 +1,8 @@
-# Replay protocol and risk scoring v4.2.0
+# Replay protocol and risk scoring v4.3.0
 
 Follow the [two-account contract](walkforward.md) first. Apply each rule below per account. Keep the price path and market ID identical. For the walk account, use walk_plan_id in every returned plan_id. Restart its target counter at the first eligible open on or after deployment. Warm-up observations never satisfy walk_directions. Return neither directions field. Combine E3 by component, G1 by minimum, G2/G3 as a pair per level and G4 per bucket. Multiply the smaller G5 by the weakest stop-scale factor. Check dual.total_complete against dual.total_required.
+
+Also apply [path and coverage rules](review.en.md). Replay path-inverse and path-rotation on both accounts. For a single asset the core plan now has 14 tasks. Histories with nonpositive quotes do not earn credit for the affected stress. A target path with unusable prices cannot establish two-sided coverage. Preserve first invalid times and raw minima, and distinguish price caps from observed order rejections.
 
 ## Build the manifest
 

@@ -62,6 +62,7 @@ class AuditTests(unittest.TestCase):
             m=copy.deepcopy(self.m)
             diff=m["equity"][-1]["equity"]-m["capital"]-value
             m["trades"][-1]["pnl"]-=diff
+            m["trades"][-1]["gross"]-=diff
             m["equity"][-1]["equity"]-=diff
             m["candidates"]=[]
             r=score(m)
@@ -97,7 +98,7 @@ class AuditTests(unittest.TestCase):
             score(self.m)
 
     def test_nonzero_shock_and_reconciliation(self):
-        r=self.m["scenarios"][-1]
+        r=next(row for row in self.m["scenarios"] if row["kind"]=="execution")
         r["shock"]=0
         r["fills"][0][2]+=1
         out=score(self.m)
@@ -118,7 +119,7 @@ class AuditTests(unittest.TestCase):
         r=score(self.m)
         self.assertEqual(r["summary"]["max_score"],1000)
         self.assertEqual(r["summary"]["score_percent"],r["total"]/10)
-        self.assertEqual(r["total"],math.fsum(r["scores"].values()))
+        self.assertEqual(r["summary"]["uncapped_score"],math.fsum(r["scores"].values()))
         self.assertEqual(len(r["items"]),33)
 
     def test_funding_line_first_hit(self):

@@ -1,176 +1,132 @@
-# Trading Strategy Scorecard
+# Trading Strategy Scorecard v4.3.0
 
-**v4.2.0** · English · [繁體中文](README.zh-TW.md) · [Installable skill](skill/SKILL.md) · [Changelog](CHANGELOG.md) · [Release checks](docs/acceptance-v4.2.md)
+[繁體中文](README.zh-TW.md) · [Skill](skill/SKILL.md) · [Changelog](CHANGELOG.md) · [Acceptance](docs/acceptance-v4.3.md)
 
-How much of a backtest survives when each trade uses only the model available at the time? This Python tool answers that question by reconciling two accounts on the same market history. The **fixed account** replays the final design. The **walk-forward account** deploys the model frozen before each test window. Your own engine executes orders and records equity. The scorecard builds the stress plan, checks the evidence and allocates 1,000 points across 33 items.
+## Evaluation summary · synthetic examples
 
-## Evaluation summary · synthetic example
+| Review gate | Official /1,000 | /100 | Final grade | Eligible for manual review | Example |
+|---|---:|---:|---|---|---|
+| Failed | 749.00 | 74.900 | B− | No | [Default](skill/templates/metrics-example.json) |
+| Passed | 930.23 | 93.023 | A | Yes | Nested selection with dense trades |
 
-| Strategy and period | Verdict | Official /1,000 | Score /100 | Final grade | Human review |
-| --- | --- | ---: | ---: | --- | --- |
-| [Single asset](skill/templates/metrics-example.json) · 2020-01-01 to 2021-02-03 | **Passed** | **922.67** | **92.267** | **A** | Eligible |
+**Why does the first example lose 173.67 points?** Both accounts returned all 42 required runs between them. In a two-bar delay test they closed just 26 and 24 trades, below the 30 required on each. The 922.67 subtotal therefore hits a 749 ceiling. Both examples have confidence of 100/100. Confidence measures evidence completeness separately from performance. The second fixture uses different synthetic trades. Neither example authorizes trading or estimates the probability of profit.
 
-The fixture clears the 850-point and A− thresholds with all execution checks recorded, no remaining restrictions and **38/38** required replays. Its risk score is **174.84/200**. The forward stage and execution records are synthetic. Confidence **100/100** describes evidence coverage. A pass allows human review only.
+Use this open scoring workflow for one instrument or a shared portfolio. It assesses a fixed model alongside a walk-forward account using the same market history. Bring your own backtest engine and transaction records.
 
-[Run the example](#quickstart) · [Seven changes](#changes) · [Inputs](#inputs) · [Stress paths](#paths) · [Scoring](#points) · [Decisions](#decisions) · [Migration](#migration) · [Sources](#sources)
+[Run the example](#quickstart) · [Eight changes](#changes) · [Inputs](#inputs) · [Stress paths](#paths) · [Scoring](#points) · [Decisions](#decisions) · [Migration](#migration) · [Sources](#sources)
 
 <a id="quickstart"></a>
 
-## 1. Run a complete example
+## 1. Reproduce both outcomes
 
-Use Python 3.10 or newer. The scorer uses the standard library. From the repository root, run the text report, then inspect the same result as JSON.
+Use Python 3.10+ with the standard library. Run from the repository root in a fresh checkout. For agent use, copy the entire [skill directory](skill) into your agent’s skills folder under `trading-strategy-scorecard`. Run the first two commands for the default text and JSON reports. The next three generate a separate synthetic study, display its plan and evaluate its receipts.
 
 ```powershell
 python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json
 python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json --json
-```
-
-To install the agent skill, copy the entire [skill directory](skill) into your agent's skills directory under the name `trading-strategy-scorecard`. Keep the scripts, templates, references, tests and license together. When working inside the installed directory, omit the `skill/` prefix.
-
-Generate a fresh `sample` directory to inspect the synthetic engine's inputs. The plan contains the price paths and all required tests. The final command scores the results that the example generator has already produced.
-
-```powershell
-python -B -X utf8 skill/scripts/demo.py sample
+python -B -X utf8 skill/scripts/demo.py sample --nested --dense
 python -B -X utf8 skill/scripts/scorecard.py sample/full.json --plan
 python -B -X utf8 skill/scripts/scorecard.py sample/full.json --json
 ```
 
-The split-file call below gives the same JSON result. The nested `walk_spec` and `walk_account` stay in `settings.json`. The CSV files supply the top-level tables.
+Run the same nested study as CSV tables. Each supplied table replaces the entire matching array. Omit selection replays for static mode.
 
 ```powershell
-python -B -X utf8 skill/scripts/scorecard.py sample/settings.json --assets sample/assets.csv --bars sample/bars.csv --equity sample/equity.csv --trades sample/trades.csv --walk sample/walk.csv --stress sample/stress.csv --candidates sample/candidates.csv --stages sample/stages.csv --execution sample/execution.csv --scenarios sample/scenarios.csv --perturbations sample/perturbations.csv --challenges sample/challenges.csv --json
+python -B -X utf8 skill/scripts/scorecard.py sample/settings.json --assets sample/assets.csv --bars sample/bars.csv --equity sample/equity.csv --trades sample/trades.csv --walk sample/walk.csv --stress sample/stress.csv --candidates sample/candidates.csv --stages sample/stages.csv --execution sample/execution.csv --scenarios sample/scenarios.csv --perturbations sample/perturbations.csv --challenges sample/challenges.csv --platform-costs sample/platform_costs.csv --selection-replays sample/selection_replays.csv --json
 ```
-
-For your own study start from [blank settings](skill/templates/metrics-template.json). Use original data, actual model records and your engine's execution evidence. Never copy the fixture's audit answers.
 
 <a id="changes"></a>
 
-## 2. Seven changes in v4.2.0
+## 2. Eight changes in v4.3.0
 
-Follow [the paired-account contract](skill/references/walkforward.md) and [implementation](skill/scripts/walkforward.py). Each example below names the output to inspect. Unless stated otherwise, example arithmetic illustrates the rule independently of the packaged fixture. `clip(x)` limits a value to the interval [0, 1].
+These [research rules](skill/references/review.en.md) affect different decisions. A missing receipt can withhold a score. A completed run with too few trades can earn zero locally and impose a ceiling. When multiple ceilings apply, take the lowest. For example, 10,000 historical trials, two rounds and reuse of walk and stress results give `799 − 40 − 25 − 25 = 709` before other limits.
 
-### 1 · Score the decisions that could have been made
+### 1 · Validation and the official total
 
-A final model can benefit from seeing the entire development period. Keep that replay for comparison. For eligibility and performance, reconstruct each decision from the model trained before its window. At least two consecutive test windows must reach the end of the evaluation. Assign a trade by **signal time** and keep the original model on a carried position. Retrain on truncated data and check that every training label, including the latest allowed exit, was observable by the cutoff.
+A veto takes priority over missing evidence. Withhold the official score and grade in either case. Otherwise take the minimum of the unrounded subtotal and every applicable numerical ceiling. Divide that result by ten for the percentage score. Grade it and apply the tightest grade restriction. Show confidence separately.
 
-| Evidence | What it determines |
-| --- | --- |
-| `walk_baseline` | A–C, D1, D3, D4 and E4–E6. This includes return, drawdown, losing streak, trade count, costs and simulations. |
-| `baseline` | The fixed research family for D2/D5 and the independent validation stages. |
-| `diagnostics` and `dual` | Matched-window deterioration, module evidence and the combined stress points. |
+| Eligible evidence | Ceiling | Grade limit |
+|---|---:|---|
+| Historical only | 799, further limited by search | B |
+| Untouched holdout with at least 90 calendar days and 30 trades | 899 | A− |
+| Forward period with at least 180 days and 50 trades | 1,000 | A+ |
+| Any eligible period has nonpositive net | 799 | B |
+| Eligible, positive net, finite PF below 1.10 | 849 | B+ |
 
-In the example the fixed ledger contains 134 trades. Deployment starts on 2020-01-31 and produces 124 trades. D1 uses **124** and earns **14.88/15**. The date difference makes comparing the two full-period net profits misleading. Use the matched interval in change 2. Missing walk trades cannot be replaced with the fixed account's PF. Reusing historical windows to select a design keeps them historical.
+Match strategy and parameters, first disclosure after freeze, unused data and reconciled books. Require a stage start strictly after review_plan.used_through. A forward stage must also start after freeze. Attribute trades by signal and disclose carryovers. The validation label alone cannot elevate a stage. Only eligible forward validation, at least 850 and A−, complete execution checks and no outstanding limits or alerts can reach manual review. This is never trading authorization.
 
-### 2 · Charge for deterioration and dependence on a single window
+### 2 · Search exposure
 
-**E2 · 25 points.** For each window pair convert the training and test growth rates to annualized decimals. For each side, weight `log(1 + CAGR)` by test-window calendar days, take the weighted mean, then exponentiate and subtract one. Walk-forward efficiency (WFE) divides test growth by training growth. Compute it once for all windows and again after dropping each training/test pair. A nonpositive remaining training rate gives that omission zero. The complete training aggregate must be positive.
+In review_plan supply mode, source, used_through, universe, training and batches. The cutoff is the last UTC day used in design, selection feedback or rule changes. List positive integer trials and source per batch. Reconcile to selection_audit.trials and max(1, rounds) batches, including the original search if there was no feedback. Keep repeated candidates. See [The Deflated Sharpe Ratio](https://www.davidhbailey.com/dhbpapers/deflated-sharpe.pdf) for multiple testing background.
 
-Use the smallest of these efficiencies on the [E2 curve](skill/scripts/anchors.py). Then compare closed trades whose signals fall in the common deployment period. Let `Rnet` be walk net divided by fixed net and `Rtrade` be walk mean net per trade divided by fixed mean net per trade. Each ratio is clipped separately and a nonpositive denominator gives zero.
+Without an eligible independent period apply this ceiling even when D2 and D5 already earn zero. Retain the existing discounts for those two items. Count historical reuse once. Trial count includes correlated trials.
 
-**E2 = curve(minimum WFE) × min(clip(Rnet), clip(Rtrade)).** For example, full WFE of 0.80 falls to 0.40 when the best window is omitted. The curve gives 8.3333 points. If total net retention is 60% and per-trade retention is 45%, the result is **3.75/25**. Inspect `diagnostics.deterioration` for the paired profits, window records and `omit_wfe`. A high full-period ratio can now coexist with a low score.
+```text
+size = 10 × min(10, floor(log10(trials)))
+reuse = 25 × I(rounds ≥ 2 or walk_reused)
+stress = 25 × I(stress_reused)
+ceiling = 799 − size − reuse − stress
+```
 
-### 3 · Stress both accounts and keep the weaker evidence
+### 3 · Repeating selection
 
-Execute every task and challenge twice, once per account. Share `market_id` and prices. The fixed receipts use `plan_id`. The walk receipts place `walk_plan_id` in their own `plan_id` field. Warm-up history can establish a volatility scale. Only eligible prices after deployment count toward walk target hits. Verify actual orders and the model used in each window separately from the hashes.
+- static requires an unfitted single fixed rule designed before the first test with at most one batch and no feedback. Send empty universe, training and selection_replays. Ordinary WFE applies.
+- nested requires a frozen procedure designed before the first outer test, every candidate ID in universe and an outer window of at most 366 days. Training only sees bars and labels completed through train_end. Supply every trial in every fold. Require at least two different IDs. Rank eligible candidates by highest net per trade, break ties by ascending ID and choose CASH if none qualifies.
+- reconstruction is a historically selected procedure whose full search cannot be repeated inside each training cutoff. Submit empty universe and empty candidates in each receipt. Retain observed WFE but give E2 zero and limit the score to 749 and B−. Treat it as research only.
 
-| Component | How two sets of evidence produce one score |
-| --- | --- |
-| E3 | Take the lower of the two regular scores out of 15 and the lower extreme score out of 20. Add them. |
-| F1 and G1 | Check margin utilization on both accounts. Keep the lower G1 after realized losses. |
-| G2 and G3 | At each level retain the entire lower-scoring **pair**. For portfolios take the weakest joint or single-asset pair within each account first. |
-| G4 and G5 | Use the lower score in each of four G4 categories, then add them. Apply change 5 to the lower G5 drift score. |
+The design uses chronological [time splits](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html) and [nested selection](https://scikit-learn.org/stable/auto_examples/model_selection/plot_nested_cross_validation_iris.html). Use [build_nested](skill/scripts/selection.py) from the trusted engine. Assign provisional model IDs in walk_spec.windows. The replay callback receives only a candidate ID and its own copy of the training prefix. The deployment callback supplies the winner's module records. Register each returned model_id before exporting the final plan. Run the outer account separately. Never load executable code from an evidence file.
 
-If the accounts earn (4, 1) and (2, 4) on G2/G3, keep **(4, 1)** because 5 is less than 6. Mixing those two runs would create a pair no account experienced. Check `dual.selected`, `dual.g4` and `items.E3.raw`. A missing mandatory replay withholds the score. An actual funding shortfall vetoes it even on an unselected variant.
+Each selection_replays row gives fold_id, model_id, source, prefix_id, candidates, active_modules and modules. Use the manifest's prefix fingerprint of UTC-normalized bars. Each candidate supplies model_id and trades. Match its selected net to the training CAGR. The outer walk trade carries fold_id, model_id and module_id from its signal. A missing candidate or fold withholds the total. Inconsistent winners, timestamps, cutoffs or plan IDs invalidate the submission. A digest alone cannot establish that an engine never read other files.
 
-### 4 · Check whether deployed signals were covered by training
+### 4 · Training under the deployed rule
 
-**D3 · 15 points.** Before testing, declare each entry module and its training eligibility rules in `walk_spec.modules[].bounds`. Numeric limits are inclusive. Categorical values use a list of strings. Every baseline trade in both accounts supplies exactly those features and a timestamp no later than the order. A fitted module requires explicit bounds. A non-fitted rule may use an empty bounds object.
+Set training.min_trades ≥ 16, min_pf ≥ 1.10 and min_expectancy ≥ 0 in account currency. Require mean net strictly above min_expectancy. No losses leaves PF null. Count and expectancy still apply.
 
-A trade is covered only if every feature satisfies the declared rules. Compute the covered fraction per module and per account. An empty module has zero coverage. Multiply walk SQN curve points by the **lowest** fraction. Coverage below 100% caps the grade at B. For example, if training required at least three votes and 8 of 40 orders used only one or two, that module covers 80%. A 12-point SQN becomes **9.60/15** if this is the weakest group.
+For every enabled module submit module_id, rule_id computed by selection.rule_identity(model_id, module), trades under the actual rule in isolation and shared trades after competition for capital. Include enabled modules with no entries. Use unique shared IDs. Nested shared receipts must reproduce every order of the winning training account. Each order includes trade_id, symbol, signal_at, entry_at, exit_at, units, gross, fees, slippage and pnl. Supply turnover for proportional costs and actual in-bound features for both module samples.
 
-Look up `diagnostics.walk.modules` and `diagnostics.fixed.modules` for `outside_ids`, counts and net results. A trade outside the training range is measurable evidence. A missing feature or future observation is an input problem. Matching declared bounds alone cannot establish statistical similarity.
+Multiply D3 by the lesser of the weakest in-bound share on either account and the weakest isolated training pass rate over enabled folds per module. Any isolated or shared failure limits the result to 749 and B−. Report counts, net, PF, mean net and qualification for both samples.
 
-### 5 · Measure stop distance against volatility known before the order
+### 5 · Reversal, rotation and observed volatility
 
-**G5 · 20 points.** A fixed monetary risk limit can stay unchanged while the market moves much farther inside the same time interval. Record positive `stop_distance` and `volatility` in identical units. Document the estimator and lookback in `volatility_source`. If there is no explicit stop, document and substantiate an equivalent initial loss distance before the test. Leave the evidence missing if no defensible measure exists.
+Require path-inverse and path-rotation for both accounts. The former uses reciprocal prices throughout. The latter starts in the original direction and switches every five sessions per symbol. Start both bases at the first raw open. At each switch use the previous raw and synthetic closes as P and S. Apply S × price ÷ P or S × P ÷ price, respectively. Swap high and low sources on reversal and round to the nearest tick, half up. Preserve timestamps, gaps and execution constraints and reverse directional volume consistently. Recompute signals and orders. No opposite close-to-close move during the active period limits the score to 749 and B−. Nonpositive net or finite PF below 1.10 on either path limits it to 799 and B.
 
-1. In each account, calculate the original risk drift score. Divide median initial risk in the last third of trades by that in the first third, ordered by entry. Score 20 up to 1.5, zero from 2 and `40 × (2 − ratio)` in between.
-2. Independently group by module and symbol. Sort by pre-order volatility, breaking ties by trade ID. Take `floor(N/3)` observations at each end. Let L and H be the medians of the individual stop-to-volatility ratios in the low and high groups.
-3. Multiply the lower account drift score by the weakest `min(L/H, H/L)` across all groups. A group with constant volatility or fewer than three observations provides zero scale credit.
+Classify original trades only. Use the most recent session start by signal time. Compare the immediately preceding completed session of that clock group using (high − low) / open against the 45th sorted observation of the preceding 60, excluding the session tested. Require positive range, a nonconstant reference and a value at or above the threshold. Count warmup separately. Require max(30, ceil(symbol trades / 5)) qualifying trades per account and symbol. Thin evidence, nonpositive net or finite PF below 1.10 limits the result to 799 and B.
 
-In the example the walk group has 124 trades, with 41 per tail. L = 2 and H = 1.3333. The weakest factor is two thirds, so **G5 = 13.33/20**. See `diagnostics.walk.stop_scales` and its fixed counterpart. The ratio measures consistency. It cannot identify a profitable stop distance.
+### 6 · Stress coverage
 
-### 6 · Evaluate each entry module on its own
+Missing runs or absent two-sided target evidence withhold the score. Observed insolvency vetoes it. Primary and compound stress replays need max(30, ceil(ledger trades / 5)) trades each. A completed but thin or empty replay limits the result to 749 and B−. Give the corresponding G2, G3 or G4 component zero where applicable. E3 handles perturbations. The single-symbol example needs 14 primary replays, three perturbation runs and four compound runs per account, 42 in total.
 
-**E1 · 40 points.** First score the proportion of profitable windows for the entire walk account. Next count profitable windows for each registered module on the same calendar. Inactive and break-even windows stay in the denominator. A module has zero reliability if it has fewer than 30 walk trades, nonpositive net or a defined profit factor (PF) below 1.10. Otherwise its reliability equals its fraction of profitable windows.
+Record the raw minimum, first nonpositive quote and affected bar count before applying a one-tick floor for the engine. An invalid path earns no affected stress credit and limits the result to 749 and B−. Raw target hit counts on an invalid path provide diagnostics only and cannot establish mandatory coverage. Register assets.entry_ceiling where a fixed entry limit exists. If at least 90% of synthetic closes exceed it, cap at 749 and B−. Check actual rejected orders separately.
 
-Multiply the pooled curve score by the weakest module's reliability. Zero reliability caps the grade at B. If the portfolio profits in all five windows and its weaker eligible module profits in three, E1 becomes **40 × 3/5 = 24**. Read `diagnostics.walk.modules` for each module's counts, net, PF, `folds` and `profitable_folds`. Register all entry families in advance so a weak family cannot disappear after inspection.
+### 7 · Last 30 and 50 trades
 
-### 7 · Cap the official score after a qualifying validation failure
+Sort each account by UTC exit time and trade ID. Move each window one trade at a time. Rebase each closed-trade equity path at original capital. Track first failure, worst net, maximum drawdown, failure count and latest observation. Preserve intraday checks separately. Require net above zero, finite PF at least 1.10 when losses exist and absolute drawdown below 10% of opening capital. One failing latest window limits the result to 799 and B. Both failing on a single account limit it to 749 and B−. An unavailable window limits it to 849 and B+. Earlier failures remain visible. Overlapping observations are dependent.
 
-A large historical subtotal can hide recent losses. First reconcile the held-out or forward window against the frozen strategy and parameter IDs, evidence of independence, dates, trade count and first use. Only eligible stages activate these numeric limits.
+### 8 · Platform reconciliation
 
-| Eligible stage result | Official points at most | Grade at most |
-| --- | ---: | --- |
-| Net ≤ 0 after costs | 799 | B |
-| Net > 0 and defined PF < 1.10 | 849 | B+ |
-| Net > 0 and PF ≥ 1.10 | No additional numeric cap | Other limits still apply |
+In cost_spec supply basis, source and rates keyed by symbol. Round-trip fee and slippage are per unit. Each amount is its fixed rate times units plus fee_bps or slippage_bps times two-sided turnover divided by 10,000. Reconcile gross before friction minus fees and slippage to pnl on both accounts and training fills within half a currency unit plus floating-point tolerance. Avoid charging embedded slippage twice. Missing ledgers withhold the total. Contradictions inside the engine ledger invalidate it.
 
-For a subtotal of 912, a qualifying loss yields **799/1,000 and 79.9/100**. A smaller subtotal stays smaller. If multiple limits apply, use the strictest. Neither failure permits human review. Read `summary.uncapped_score`, `score_caps` and `overall_score` together. An undersized stage cannot prove success. A historical-only evaluation does not invent later observations. Nonpositive net for either entire account still vetoes the total.
+- platform supplies every fixed trade by ID with symbol, signal_at, entry_at, exit_at, units, gross, fees, slippage, pnl and source. For each of clock, volume and roll give an [engine, platform] pair of source labels in cost_spec.alignment. Only matching evidence can preserve existing F6 credit.
+- aggregate supplies start, end, trades, pnl and source for disjoint periods covering all fixed exits by UTC day. Align cross-period allocations first. A match still limits the total to 849 and B+ and F6 earns zero.
+- assumed supplies no platform rows. Limit the result to 849 and B+ and F6 to zero.
+
+Mismatches limit the result to 749 and B−. Infer equivalent total cost per unit from gross minus statement net divided by total units only if trade counts agree. An annual report cannot establish the fee and slippage breakdown.
 
 <a id="inputs"></a>
 
-## 3. Build the two ledgers
+## 3. Assemble two ledgers
 
-Use `version = "4.2.0"`, `schema_version = 4` and `max_score = 1000`. See the [full schema](skill/references/scorecard.md), [replay protocol](skill/references/resilience.en.md) and [synthetic engine](skill/scripts/demo.py). Keep unknown assertions null or absent and verify audit statements with the strategy owner.
+Start with the [blank schema](skill/templates/metrics-template.json). Freeze rules, instrument universe, cost model and selection history before evaluation. Use UTC timestamps and reconcile daily equity with completed trades. Preserve signal, order, entry and exit times, `stop_distance`, initial risk, units, gross P&L, fees and slippage. Never fill unknowns from the demo.
 
-| Where | What to supply |
-| --- | --- |
-| Top-level settings | Strategy and parameter IDs, freeze and first-use records, account, currency, positive starting capital, reconciliation unit, benchmark in annual percentage points, sizing, costs, fill rule and exceptions. Record inclusive UTC accounting dates and offset-aware ISO timestamps. |
-| `assets` and `bars` | Instrument profile and traits, tick, point value, session start and label, unmodified OHLC, target mode and levels. Keep a common start for sessions crossing midnight. Preserve warm-up bars. |
-| `walk_spec` | `source`, `volatility_source`, `modules` with unique IDs and bounds, and ordered `windows`. Each window carries a unique string `fold_id`, a frozen `model_id` and ISO dates `train_end < start ≤ end`. A static design can reuse its model ID. |
-| `walk`, `candidates` and `stages` | Match the registered dates exactly. Add `is_cagr` and `oos_cagr` as decimals. Align daily candidate returns with the fixed account including the evaluated path. Document independence and observation times for each validation stage. |
-| Each account | `equity`, `trades`, `stress`, `base_exposures`, `base_shortfall`, any `first_shortfall_at`, `scenarios` and `challenges`. The fixed account is at the root. The nested `walk_account` adds its own `source` and `plan_id`. Use identical capital, asset terms and fill assumptions. |
-| Optional intraday valuation | Supply both `intraday` arrays or pair `--intraday` with `--walk-intraday`. Recalculate peak drawdown, duration, Calmar and both G3 denominators. Keep the daily comparison. |
-| Execution and simulations | Source each applicable `execution` check. Record `simulation.runs`, `seed` and `maintenance`. Reprice the 1.5× and 2× cost cases in the engine and reconcile the ordinary parameter runs to each account's `stress` table. |
-
-For every closed trade retain the unique ID, symbol, signal, order, entry and exit times, net P&L, fees, initial risk, regime and regime classification time. Add the following fields to both ledgers, with `fold_id` required on the walk side. This fragment illustrates one module registered with `{"id":"entry","bounds":{"prior_move":{"min":0}}}`.
-
-```json
-{
-  "fold_id": "2",
-  "module_id": "entry",
-  "features": {
-    "prior_move": 12
-  },
-  "observed_at": "2020-10-02T08:00:00Z",
-  "stop_distance": 24,
-  "volatility": 12
-}
-```
-
-**Reconciliation.** Start each daily series with the preceding day's opening capital row. Include every calendar date, net flow and open P&L. Ending equity less opening equity and net deposits must equal closed net plus the change in open P&L within `unit`. Check both full periods and each active window. For a test window of d days, use `(1 + window net / original capital)^(365.25/d) − 1`. Continue the ledger across windows. Reset only the denominator for this annualization.
+The fixed account replays the final model over history. The [walk-forward account](skill/references/walkforward.md) activates each model only after its training cutoff. Link each trade to the [registered window](skill/scripts/walkforward.py). Compare on matching signal dates. Keep independent holdouts apart from historical reconstruction. See the [scoring contract](skill/references/scorecard.md).
 
 <a id="paths"></a>
 
-## 4. Rebuild the market and return receipts
+## 4. Connect a replay engine
 
-Register `fitted`, the search record and [parameter changes](skill/templates/perturbations-template.csv) before examining results. Include deployment changes and, for fitted models, training changes. Run `--plan` and resolve `missing`. Use the original execution engine to recalculate signals, risk, fills, costs, positions and marked equity on every path.
-
-**Adaptive volatility.** Group completed sessions by instrument and session label. Let a be the median range of the latest five completed sessions and b the median of the preceding 60. For each nominal k in 1.5, 2, 3, 5 and 10, apply `1 + (k − 1) × min(2, max(0.25, b/a))`. With a = 200, b = 100 and k = 5, the effective multiplier is 3. Mark warm-up and zero-range fallbacks at k. Every session group needs usable history. Inspect `coverage` to see how far the tests actually reached.
-
-**Bidirectional targets.** Register five increasing positive moves per asset in points or percentages of a reference price known at freeze time. Check that tick rounding preserves five distinct levels. A 10% move from 200,000 equals 20,000 points. Compute W as the highest high less the lowest low of the previous five complete sessions across labels. Use `max(1, target/W)`. When the span is unavailable or zero, use one and clear the measurement reference.
-
-For both path families, move each original OHLC price relative to the previous original close, multiply the difference, add the previous synthetic close and round to tick. The target anchor influences nominal exposure. Starting at the first eligible synthetic open, measure closes across sessions. Reset to a qualifying close on each hit. A 200,000 → 220,000 → 200,000 sequence can fulfill both directions over several sessions. An intrabar touch alone earns no hit. Check `directions` and `walk_directions` for every stressed symbol. The stress design estimates conditional performance without forecasting the date or probability of a move.
-
-**Replay count.** Each account needs five adaptive tests, five target levels, a doubled gap and doubled execution stress. A portfolio with M ≥ 2 symbols needs the joint target run plus M single-symbol runs per level, always trading the full portfolio. For P perturbations and H extreme parents (the highest adaptive and all highest targets), add `P × (1 + H) + 2 × H` replays per account.
-
-| Example with one perturbation | Primary | H | Parameter | Compound | Per account | Both accounts |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| One instrument | 12 | 2 | 3 | 4 | 19 | **38** |
-| Two instruments | 22 | 4 | 5 | 8 | 35 | **70** |
-
-Both baselines and the E4 cost summaries are separate. Inspect `dual.total_complete` and `dual.total_required`. For each [scenario](skill/templates/scenarios-template.csv) and [challenge](skill/templates/challenges-template.csv), return IDs, source, fills, path, open P&L change, exposures and shortfall timing. Match `parent_id` to its control. Verify the actual delay on **both** legs and doubled total friction for compound tests. Return neither prices nor direction counters in result rows. Keep original orders and full paths for independent checks.
+1. Run `--plan` on the study. Save `plan_id`, `walk_plan_id` and market IDs. The [demo](skill/scripts/demo.py) illustrates how to return evidence.
+2. Follow the [replay protocol](skill/references/resilience.en.md). Feed generated prices to the original engine and rebuild signals, orders, fills, costs, open equity and funding events. Restart directional target counts at walk deployment.
+3. Return [scenarios](skill/templates/scenarios-template.csv), [perturbations](skill/templates/perturbations-template.csv) and [challenges](skill/templates/challenges-template.csv) against their parent IDs. Compare `dual.total_complete` with `dual.total_required`, then inspect counts and invalid prices per run.
 
 <a id="points"></a>
 
@@ -186,7 +142,7 @@ Both baselines and the E4 cost summaries are separate. Inspect `dual.total_compl
 | F · Execution | 100 | F1 capital 20 · F2 market risk 20 · F3 delays 20 · F4 exposure 10 · F5 data and outages 10 · F6 native platform 10 · F7 paper trading 10 |
 | G · Risk control | 200 | G1 planned and realized risk 40 · G2 profit retention under volatility 50 · G3 drawdown tolerance 60 · G4 gap and execution stresses 30 · G5 risk drift and volatility scaling 20 |
 
-The [17 curves](skill/scripts/anchors.py) interpolate linearly between anchors and hold the endpoint outside the range. Sum the 33 items at full precision, apply any numeric cap, then divide the official total by ten for the percentage scale. The seven changes above act on these underlying rules.
+The [17 curves](skill/scripts/anchors.py) interpolate linearly between anchors and hold the endpoint outside the range. Sum the 33 items at full precision, apply any numeric cap, then divide the official total by ten for the percentage scale. The eight changes above act on these underlying rules.
 
 - **D2 and D5.** Record `selection_audit.rounds`, `trials`, `walk_reused`, `stress_reused` and `source`. Count all trials for the Deflated Sharpe Ratio (DSR) and distinct return paths for the Probability of Backtest Overfitting (PBO). Deduct 25% of each item's initial points once for two or more rounds or walk reuse and a further 25% for stress reuse. Two deductions retain half. Raw statistics remain visible.
 - **D4 and E3.** D4 removes up to three largest winners from walk net B and awards `30 × clip(remaining net / B / 0.8)`. E3 compares each parameter result with its unchanged parent on identical prices. The worst absolute percentage deviation receives full credit through 10%, half at 30% and zero from 60%. A nonpositive or undersampled pair zeros its component. Use the [specific sample rules](skill/references/resilience.en.md) for extreme variants.
@@ -216,32 +172,15 @@ Audit failures, known bias, a same-close fill or no validation can veto a study.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ≥950 | ≥900 | ≥850 | ≥800 | ≥750 | ≥700 | ≥650 | ≥600 | <600 |
 
-Use the unrounded official score for the raw grade, then apply the strictest grade ceiling. Historical validation is capped at B. An independent untouched period needs **90 calendar days and 30 complete trades** for an A− ceiling. Forward validation needs **180 days and 50 complete trades** from newly observed data after freeze for an A+ ceiling. Reconcile both stages and document first use, independence and matching IDs. Carry-in P&L belongs in equity but does not increase completed trade counts.
-
-| Other ceiling | Any one condition suffices |
-| --- | --- |
-| A− | 30–99 trades or native F6 or paper F7 unverified |
-| B+ | G below 150, missing DSR or PBO, no budget, unverified or failed enforcement, or maximum initial risk above 3% |
-| B | Unfrozen design, uncovered training conditions, zero module reliability, PBO ≥ 50%, budget breach, risk above 5%, stress drawdown above 25%, current volatility outside the tested range or failed F2–F7 |
-| C | Initial risk above 10%, stress drawdown above 40%, simulated ruin ≥ 5%, failed F1 or projected margin above equity |
-| D | Initial risk above 20% or stress drawdown above 60% |
-
-Missing F1–F5 evidence withholds the score. Unverified F6/F7 earn zero. Evidence confidence covers statistics (30), replays (10), execution (20), freeze (10), sample size (10) and validation (20). A documented failure counts as evidence. **Human review requires at least 850 points, final grade A− or higher, qualifying forward evidence, all applicable checks passed and no unresolved warning or ceiling.**
+Read `summary.uncapped_score` alongside `summary.score_caps`. The binding limits appear in `summary.capped_by`. Apply grade ceilings after grading the unrounded official score. Check `review.recent`, `review.real_high` and `diagnostics.deterioration` before reading `summary.live_decision`. Only `manual_review` clears the review gate.
 
 <a id="migration"></a>
 
-## 7. Verify and migrate
+## 7. Migrate historical studies
 
-Run both suites from the repository root. The [v4.2.0 acceptance record](docs/acceptance-v4.2.md) includes expected outputs and negative cases.
+Rebuild the plans, selection evidence, platform reconciliation and engine receipts. Changing the version string alone will fail validation. Compare only scored studies with matching versions, denominators and `comparison_key`. Keep [v4.2.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.2.0) with its [acceptance record](docs/acceptance-v4.2.md).
 
-```powershell
-python -B -X utf8 -m unittest discover -s tests -v
-python -B -X utf8 -m unittest discover -s skill/tests -v
-```
-
-1. Keep older reports with their original code. See [v4.1.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.1.0) and its [acceptance record](docs/acceptance-v4.1.md), [v4.0.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.0.0) and its [record](docs/acceptance-v4.md), or [v3.4.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v3.4.0) for the [historical examples](examples/README.md).
-2. Recover the search history and raw prices. Register modules and windows, produce a fresh plan and rebuild both ledgers. A version string edit cannot supply missing evidence.
-3. For batch comparisons pass self-contained JSON files together. A delta against the first file requires two scored results with the same version, denominator and `comparison_key`. The key includes the walk design and intraday mode. Keep different versions separate.
+Keep older reports with their original code. See [v4.1.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.1.0) and its [acceptance record](docs/acceptance-v4.1.md), [v4.0.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.0.0) and its [record](docs/acceptance-v4.md), or [v3.4.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v3.4.0) for the [historical examples](examples/README.md).
 
 <a id="sources"></a>
 

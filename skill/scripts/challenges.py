@@ -135,7 +135,7 @@ def sensitivity(m, b, g, variants, missing):
         thin = row["trades"] < minimum or parent["trades"] < g["minimum"]
         net = parent["net"]
         deviation = 100*abs(row["net"]/net-1) if net > 0 else None
-        disqualified = thin or net <= 0 or row["net"] <= 0
+        disqualified = thin or net <= 0 or row["net"] <= 0 or row.get("invalid_prices",False)
         row.update(parent_net=net, minimum=minimum, thin=thin, deviation_pct=deviation,
                    zero_component=disqualified)
         group.append(row)
@@ -172,7 +172,7 @@ def compound_points(g, b, compounds):
             thin = r["trades"] < g["minimum"]
             retention = clip(r["net"]/net)
             r.update(thin=thin, retention=retention,
-                     G4=0 if thin else 7.5*retention*clip(1-r["worst"]/25))
+                     G4=0 if thin or r.get("invalid_prices") else 7.5*retention*clip(1-r["worst"]/25))
     chosen = {}
     for k, rows in categories.items():
         if rows and all(r.get("G4") is not None for r in rows):

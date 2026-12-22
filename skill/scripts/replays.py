@@ -6,6 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from adaptive import GRID, build_plan, describe
 from target import schedule, validate_batch
+from paths import ALTERNATIVES, counterfactual, inspect_path
 from inputs import CONTEXT, digest, instant, label, normalize, number, require
 
 
@@ -98,6 +99,8 @@ def schedule_runs(symbols, extra):
             rows.append(dict(run_id=f"target-{i}-{j}", kind="target", level=i, symbols=scope))
     for kind in ("gap", "execution"):
         rows.append(dict(run_id=kind, kind=kind, level=2, symbols=symbols))
+    for kind in ALTERNATIVES:
+        rows.append(dict(run_id="path-"+kind,kind=kind,level=1,symbols=symbols))
     for row in extra:
         kind, k = row["kind"], row["level"]
         require(row["symbols"] == symbols and
@@ -192,35 +195,49 @@ def _manifest(m, export=False):
     context["budget"] = {k: m.get("risk_control", {}).get(k) for k in ("budget_status", "budget_pct")}
     challenges = challenge_schedule(m, tasks, symbols, missing)
     from walkforward import registration
+    from costs import registration as cost_plan
+    from selection import registration as selection_plan
     registration(m, missing)
+    cost_plan(m, missing)
     spec = m.get("walk_spec") or {}
     windows = spec.get("windows") or []
+    prefixes = selection_plan(m,windows,missing)
+    context.update(review_plan=m.get("review_plan"),cost_spec=m.get("cost_spec"),
+                   selection_audit=m.get("selection_audit"))
     active = windows[0]["start"] if windows else None
     context.update(walk_spec=spec, fitted=m.get("fitted"), perturbations=m["perturbations"])
     plan_id = digest([context, m["bars"], tasks, challenges])
     walk_id = digest([plan_id, "walk"])
-    transformed = {}
+    transformed, quality, diagnostics = {}, {}, {}
     for task in tasks:
         hashes, directions, prices = {}, {}, {}
         task["plan_id"] = plan_id
         walk_directions = {}
+        diagnostics[task["run_id"]] = {}
         for s in symbols:
             kind, level = task["kind"], task["level"]
             bars = markets[s]
-            if s in plans and s in task["symbols"] and kind in ("target", "adaptive"):
-                plan = plans[s][kind]
+            if s in plans and s in task["symbols"] and kind in ("target", "adaptive", *ALTERNATIVES):
+                plan = plans[s].get(kind)
                 t = kind == "target"
                 value = plan["targets"][level-1] if t else level
                 key = (s, kind, value)
                 if key not in transformed:
                     observed = dict(up=0, down=0, max_up=0, max_down=0, first_up=None, first_down=None)
-                    prices_out, stats = transform(bars, assets[s], plan, value, t, active, observed)
+                    if kind in ALTERNATIVES:
+                        prices_out, stats = counterfactual(bars,kind,assets[s]["tick"]), {}
+                    else:
+                        prices_out, stats = transform(bars, assets[s], plan, value, t, active, observed)
+                    quality[key] = inspect_path(prices_out,bars,assets[s],active)
                     transformed[key] = (digest(prices_out), prices_out if export else None, stats, observed)
                     del prices_out
+                diagnostics[task["run_id"]][s] = quality[key]
                 hashes[s], path, stats, observed = transformed[key]
                 if t:
-                    directions[s] = dict(stats, points=value)
-                    walk_directions[s] = dict(observed if active else stats, points=value)
+                    # Keep raw hit counts as diagnostics. A repaired quote can never validate a target.
+                    directions[s] = dict(stats, points=value, usable=not quality[key]["fixed"]["nonpositive"])
+                    walk_directions[s] = dict(observed if active else stats, points=value,
+                                              usable=not quality[key]["walk"]["nonpositive"])
             else:
                 key = (s, "original")
                 if key not in transformed:
@@ -242,5 +259,5 @@ def _manifest(m, export=False):
     summary = {s: dict(p["coverage"], target_id=p["target"]["plan_id"],
                        targets=p["target"]["targets"], anchor=assets[s]["anchor"]) for s, p in plans.items()}
     return dict(plan_id=plan_id, walk_plan_id=walk_id, tasks=tasks, challenges=challenges, perturbations=m["perturbations"],
-                coverage=summary, missing=missing,
+                coverage=summary, missing=missing,prefixes=prefixes,price_checks=diagnostics,
                 schedules=plans if export else None)

@@ -53,7 +53,14 @@ def render(r):
              f"Review {s['live_decision']}",
              f"Status {r['status']}  Raw grade {s['raw_grade'] or '—'}  Validation {s['validation']}  "
              f"Confidence {s['confidence']}/100  Execution {s['execution']}"]
-    lines.append(f"Subtotal {s['uncapped_score']}  Score caps {s['score_caps']}")
+    lines.append(f"Scope {s['scope']}  Subtotal {s['uncapped_score']}  Score caps {s['score_caps']}")
+    report=r["review"]
+    lines.append("Selection exposure  "+str(report["selection"]))
+    lines.append("Selection replays  "+str(report["training"]))
+    lines.append("Costs  "+str({k:v for k,v in report["costs"].items() if k!="rows"}))
+    lines.append("Recent 30/50  "+str(report["recent"]))
+    lines.append("Real high volatility  "+str(report["real_high"]))
+    lines.append("Stress limits  "+str(report["stress"]))
     for k in ("veto","missing","notes","caps"):
         if r[k]:
             lines.append(k+"  "+json.dumps(r[k],ensure_ascii=False))
@@ -97,9 +104,11 @@ def main(argv=None):
     p.add_argument("metrics",nargs="+")
     for name in TABLES:
         flags = ["--"+name]
+        if "_" in name:
+            flags.append("--"+name.replace("_","-"))
         if name == "scenarios":
             flags.append("--target-runs")
-        p.add_argument(*flags, action="append", metavar="CSV")
+        p.add_argument(*flags, dest=name, action="append", metavar="CSV")
     p.add_argument("--walk-intraday",metavar="CSV")
     p.add_argument("--plan",action="store_true",help="print schedules and engine paths as JSON")
     p.add_argument("--json",action="store_true")

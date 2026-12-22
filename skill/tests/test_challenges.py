@@ -1,4 +1,4 @@
-"""Independent boundary and integration checks for v4.2 scoring."""
+"""Independent boundary and integration checks for v4.3 scoring."""
 import copy
 import math
 import sys
@@ -7,10 +7,10 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
-from challenges import realized
+from challenges import realized, selection_audit
 from demo import generate, rerun
 from inputs import VERSION
-from model import compare, score
+from model import compare, score, contribution
 from replays import manifest
 
 
@@ -36,8 +36,8 @@ class ChallengeTests(unittest.TestCase):
     def test_matrix_and_market_identity(self):
         m = self.m
         plan = manifest(m, True)
-        self.assertEqual(VERSION, "4.2.0")
-        self.assertEqual((len(plan["tasks"]),len(plan["challenges"])), (12,7))
+        self.assertEqual(VERSION, "4.3.0")
+        self.assertEqual((len(plan["tasks"]),len(plan["challenges"])), (14,7))
         parents = {t["run_id"]:t["market_id"] for t in plan["tasks"]}
         parents["baseline"] = parents["execution"]
         for t in plan["challenges"]:
@@ -52,6 +52,7 @@ class ChallengeTests(unittest.TestCase):
     def test_fitted_model_requires_declared_training_changes(self):
         m = self.m
         m["fitted"] = True
+        m["review_plan"].update(mode="reconstruction",training=dict(min_trades=16,min_pf=1.10,min_expectancy=0))
         result = score(rerun(m))
         self.assertIn("training perturbations", result["missing"])
         self.assertIsNone(result["total"])
@@ -69,21 +70,21 @@ class ChallengeTests(unittest.TestCase):
                                                (1,True,False,.75),(1,False,True,.75),
                                                (7,True,True,.5)]:
             self.m["selection_audit"].update(rounds=rounds,walk_reused=walk,stress_reused=stress)
-            r = score(self.m)
-            audit = r["baseline"]["selection_audit"]
+            # Exercise DSR and PBO directly. Static plans cannot disguise repeated selection.
+            b = copy.deepcopy(baseline["baseline"])
+            audit = b["selection_audit"] = selection_audit(self.m,b,[])
             self.assertEqual(audit["factor"],factor)
             for code in ("D2","D5"):
-                self.assertEqual(r["scores"][code],baseline["scores"][code]*factor)
+                self.assertEqual(contribution(code,b),baseline["scores"][code]*factor)
                 self.assertEqual(audit[code]["before"],baseline["scores"][code])
-            self.assertAlmostEqual(baseline["total"]-r["total"],
-                                   (1-factor)*sum(baseline["scores"][code] for code in ("D2","D5")))
-            self.assertEqual(r["confidence"],baseline["confidence"])
-        self.assertFalse(compare(baseline,r)["comparable"])
+            if factor<1:
+                with self.assertRaises(ValueError):
+                    score(self.m)
 
     def test_disclosure_cannot_be_assumed_or_understated(self):
         m = self.m
         for audit in (None,{},dict(rounds=2,trials=3,walk_reused=True,stress_reused=True)):
-            out = score(dict(m,selection_audit=audit))
+            out = score(rerun(dict(m,selection_audit=audit)))
             self.assertEqual(out["status"],"incomplete")
             self.assertIsNone(out["scores"]["D2"])
             self.assertEqual(out["confidence"],96)
@@ -139,7 +140,7 @@ class ChallengeTests(unittest.TestCase):
             m["challenges"].remove(row)
             r=score(m)
             self.assertEqual(r["status"],"incomplete")
-            self.assertEqual(r["resilience"]["total_complete"],18)
+            self.assertEqual(r["resilience"]["total_complete"],20)
             self.assertIsNone(r["total"])
             self.assertIsNone(r["scores"]["G4" if kind=="compound" else "E3"])
             self.assertIn(row["run_id"],r["missing"])

@@ -112,7 +112,7 @@ class PolicyTests(unittest.TestCase):
                              {"forward nonpositive":"B"})
 
     def test_partial_a3_no_score(self):
-        r=score(dict(version="4.2.0",profit_factor=1.36))
+        r=score(dict(version="4.3.0",profit_factor=1.36))
         self.assertEqual(r["status"],"incomplete")
         self.assertEqual(r["baseline"]["profit_factor"],1.36)
         self.assertIsNone(r["scores"]["A3"])  # A3 needs walk trades.
@@ -121,7 +121,7 @@ class PolicyTests(unittest.TestCase):
         self.assertNotIn("rank",r)
 
     def test_missing_then_failed(self):
-        m=generate()
+        m=generate(dense=True)
         row=next(r for r in m["execution"] if r["check"]=="paper")
         row["result"]=None
         r=score(m)
@@ -153,9 +153,11 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(len(checks["F3"]),1)
 
     def test_no_historical_upgrade(self):
-        m=generate()
+        m=generate(dense=True)
         m.update(stages=[],validation="forward")
         self.assertEqual(score(m)["grade"],"B")
+        m=generate()
+        m.update(stages=[],validation="forward")
         m["risk_control"].pop("limit_verified")
         g = score(m)["resilience"]
         self.assertEqual(g["actual_risk"]["planned_points"],25)

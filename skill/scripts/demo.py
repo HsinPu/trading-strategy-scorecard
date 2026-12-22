@@ -11,8 +11,16 @@ from margin import checklist
 from replays import manifest
 
 
+def side(paths, s, j):
+    # Direction at the next open uses only the previous completed candle.
+    if not j:
+        return 1
+    _,o,h,l,_ = paths[s][j-1]
+    return 1 if h+l>=2*o else -1
+
+
 def replay(paths, capital, cost=1, gap=1, skip=0):
-    """Long one unit per symbol from open to close. Re-enter at the next sampled open."""
+    """Trade one unit per symbol from open to close with no within-bar feedback."""
     cash = capital
     fills, equity = [], []
     for j, bars in enumerate(zip(*paths.values())):
@@ -20,8 +28,9 @@ def replay(paths, capital, cost=1, gap=1, skip=0):
         for s, (_,o,h,l,c) in zip(paths,bars):
             if skip and j%skip==0:
                 continue
-            entry = o+(gap-1)*.5
-            pnl = c-entry-cost
+            direction = side(paths,s,j)
+            entry = o+direction*(gap-1)*.5
+            pnl = direction*(c-entry)-cost
             cash += pnl
             fills.append([s+str(j),at,pnl,24+cost,cost])
         equity.append([at,cash])
@@ -52,22 +61,23 @@ def delayed(paths, capital, delay, multiple):
             if entry is None:
                 continue
             if j == signal + 2*delay:
-                pnl = c-entry-cost
+                pnl = side(paths,s,signal)*(c-entry)-cost
                 cash += pnl
                 tid = s+str(signal)
                 fills.append([tid, at, pnl, 24+cost, cost])
                 receipts.append([tid, 1, cost, delay, j-(signal+delay)])
                 del pending[s]
             else:
-                floating += c-entry-cost
+                floating += side(paths,s,signal)*(c-entry)-cost
         equity.append([at, cash+floating])
     return fills, equity, receipts
 
 
-def generate(profiles=("generic",), traits=()):
+def generate(profiles=("generic",), traits=(), *, dense=False, nested=False):
+    first = 60 if nested else 30
     capital = 12000
     start = date(2020,1,1)
-    days = [str(start+timedelta(days=i)) for i in range(400)]
+    days = [str(start+timedelta(days=i)) for i in range((478+30*nested) if dense else 400)]
     m = dict(version=VERSION,schema_version=4,max_score=1000,name="Synthetic test only",strategy_id="example",params_id="fixed",
              account="demo",currency="USD",unit=.01,source="demo.py",frozen_at=days[174]+"T00:00:00Z",
              timezone="UTC",fill_rule="next_open",costs="1 per unit",sizing="one per symbol",benchmark_pp=0,
@@ -83,6 +93,11 @@ def generate(profiles=("generic",), traits=()):
                           start=days[200],end=days[-1],first_seen_at=days[200]+"T16:00:00Z",
                           unused=True,source="synthetic clock")])
     m.update({k:k!="known_bias" for k in AUDIT})
+    m.update(review_plan=dict(mode="static",source="demo.py constant synthetic rule",
+         used_through=days[first-1],universe=[],training={},batches=[dict(trials=3,source="demo fixture")]),
+         cost_spec=dict(basis="platform",source="synthetic matched unit test",rates={},
+                   alignment=dict(clock=["UTC"]*2,volume=["unused"]*2,roll=["cash"]*2)),
+         platform_costs=[],selection_replays=[])
     paths = {}
     for i,profile in enumerate(profiles):
         s = f"X{i}"
@@ -95,19 +110,24 @@ def generate(profiles=("generic",), traits=()):
             a.update(rates=dict(initial_rate_pct=10,maintenance_rate_pct=5))
             m["base_exposures"][s]=dict(entry_leverage=2,holding_leverage=3)
         m["assets"].append(a)
+        m["cost_spec"]["rates"][s]=dict(fee=1,slippage=0)
         paths[s]=[]
         for j,d in enumerate(days[::3]):
             close = 10000+(-12 if j%4==1 else 15+(j+i)%5)
             at = d+"T16:00:00+00:00"
-            m["bars"].append(dict(symbol=s,start=d+"T09:00:00Z",session="day",at=at,
-                                  open=10000,high=10020,low=9980,close=close))
-            paths[s].append([at,10000,10020,9980,close])
+            m["bars"].append(dict(symbol=s,start=d+"T08:00:00Z",session="day",at=at,
+                                  open=10000,high=10020+5*dense+j//5,low=9980,close=close))
+            paths[s].append([at,10000,10020+5*dense+j//5,9980,close])
     fills,curve = replay(paths,capital)
     for i,(tid,at,pnl,risk,fees) in enumerate(fills):
         d = at[:10]
         m["trades"].append(dict(trade_id=tid,symbol=list(paths)[i%len(paths)],signal_at=d+"T08:00:00Z",
                                order_at=d+"T08:01:00Z",entry_at=d+"T09:00:00Z",exit_at=at,
+                               units=1,gross=pnl+fees,slippage=0,
                                pnl=pnl,fees=fees,risk=risk,regime=m["regimes"][i%3],classified_at=d+"T07:00:00Z"))
+    m["platform_costs"]=[dict(source="synthetic test ledger",
+         **{k:t[k] for k in ("trade_id","symbol","signal_at","entry_at","exit_at","units","gross","fees","slippage","pnl")})
+         for t in m["trades"]]
     cash = capital
     values = {t[:10]:v for t,v in curve}
     m["equity"] = [dict(date=str(start-timedelta(days=1)),equity=capital,flow=0,open_pnl=0)]
@@ -116,7 +136,7 @@ def generate(profiles=("generic",), traits=()):
         m["equity"].append(dict(date=d,equity=cash,flow=0,open_pnl=0))
         m["candidates"].append(dict(date=d,original=cash/last-1,inverse=last/cash-1,repeat=cash/last-1))
     m["walk"]=[]
-    for j,stop in ((30,150),(150,275),(275,400)):
+    for j,stop in ((first,150),(150,275),(275,len(days))):
         split = m["equity"][j]["equity"]
         m["walk"].append(dict(train_end=days[j-1],start=days[j],end=days[stop-1],
                               is_cagr=(split/capital)**(365.25/j)-1,
@@ -137,7 +157,46 @@ def generate(profiles=("generic",), traits=()):
         m["stress"].append(dict(kind="parameter" if skip else "cost",variant=variant,net=sum(pnl),
                                 pf=sum(max(0,v) for v in pnl)/-sum(min(0,v) for v in pnl),source="demo.py"))
     m["execution"] = [dict(scope=s,check=k,result=True,source="synthetic fixture") for s,k in checklist(m)]
+    if nested:
+        if len(profiles)!=1:
+            raise ValueError("nested demonstration uses one synthetic asset")
+        from selection import build_nested
+        m["review_plan"].update(mode="nested",source="demo.py three registered rules",
+             universe=["original","inverse","repeat"],training=dict(min_trades=16,min_pf=1.10,min_expectancy=0))
+        m["walk_spec"]["source"]="demo.py repeated selection using training prefixes"
+        m["selection_replays"]=build_nested(m,training_trades,training_modules)
+        for w,rec in zip(m["walk_spec"]["windows"],m["selection_replays"],strict=True):
+            w["model_id"]=rec["model_id"]
+            assert w["model_id"]=="original"
+        # The two long rules tie on this market. Rebuild the short rule's daily return series.
+        short={t["exit_at"][:10]:t["pnl"] for t in training_trades("inverse",m["bars"])}
+        cash=capital
+        for r in m["candidates"]:
+            pnl=short.get(r["date"],0)
+            r["inverse"]=pnl/cash
+            cash+=pnl
     return rerun(m)
+
+
+def training_trades(model_id, prefix):
+    """No timestamps or labels from held-out bars are supplied to this toy engine."""
+    result=[]
+    for j,b in enumerate(prefix):
+        prior=prefix[j-1] if j else None
+        long = not prior or prior["high"]+prior["low"]>=2*prior["open"]
+        direction = 1 if long or model_id=="repeat" else -1
+        if model_id=="inverse":
+            direction=-direction
+        gross=direction*(b["close"]-b["open"])
+        result.append(dict(trade_id=b["symbol"]+str(j),symbol=b["symbol"],signal_at=b["start"],
+          entry_at=b["start"][:10]+"T09:00:00Z",exit_at=b["at"],gross=gross,units=1,fees=1,slippage=0,
+          pnl=gross-1,features={"prior_move":abs(prior["close"]-prior["open"]) if prior else 15}))
+    return result
+
+
+def training_modules(model_id, prefix):
+    trades=training_trades(model_id,prefix)
+    return {"entry":dict(trades=trades,shared=deepcopy(trades))}
 
 
 def rerun(m):
@@ -180,8 +239,8 @@ def rerun(m):
     for trade in m["trades"]:
         if trade["signal_at"][:10]>=start:
             window = next(x for x in windows if x["start"]<=trade["signal_at"][:10]<=x["end"])
-            w["trades"].append(dict(trade,fold_id=window["fold_id"]))
-    original = m["equity"][30:]
+            w["trades"].append(dict(trade,fold_id=window["fold_id"],model_id=window["model_id"]))
+    original = m["equity"][(date.fromisoformat(start)-date.fromisoformat(m["start"])).days:]
     w["equity"] = [dict(r,equity=r["equity"]-original[0]["equity"]+m["capital"]) for r in original]
     for key in ("scenarios","challenges"):
         for task in m[key]:
@@ -226,4 +285,7 @@ def write_bundle(m, folder):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory",type=Path)
-    write_bundle(generate(),p.parse_args().directory)
+    p.add_argument("--nested",action="store_true",help="include all candidate selection receipts")
+    p.add_argument("--dense",action="store_true",help="extend the synthetic sample")
+    args=p.parse_args()
+    write_bundle(generate(dense=args.dense,nested=args.nested),args.directory)

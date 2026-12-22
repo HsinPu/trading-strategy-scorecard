@@ -1,5 +1,5 @@
 {
-  "version": "4.2.0",
+  "version": "4.3.0",
   "schema_version": 4,
   "max_score": 1000,
   "name": null,
@@ -58,5 +58,24 @@
     "scenarios": [],
     "challenges": [],
     "stress": []
-  }
+  },
+  "review_plan": {
+    "mode": null,
+    "source": null,
+    "used_through": null,
+    "universe": [],
+    "batches": [],
+    "training": {
+      "min_trades": null,
+      "min_pf": null,
+      "min_expectancy": null
+    }
+  },
+  "cost_spec": {
+    "basis": null,
+    "source": null,
+    "rates": {}
+  },
+  "platform_costs": [],
+  "selection_replays": []
 }

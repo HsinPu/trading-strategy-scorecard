@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard v4.2.0
+# Trading Strategy Scorecard v4.3.0
 
 Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/scorecard.md) for Codex, Hermes, Claude Code, Gemini CLI, Copilot, Cursor and Aider. Run from skill/ or prefix scripts and templates with skill/ from this root.
 
@@ -12,3 +12,5 @@ Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/score
 - Require a search log and the registered deployment and training perturbations. Check original, highest adaptive and every top target parent. Verify doubled total cost and actual additional one-bar and two-bar delays on each leg. Check all replay funding, including altered-parameter probes. Report dual.total_complete against dual.total_required.
 - Register the [walk-forward design](skill/references/walkforward.md) before any replay. Require the fixed and active ledgers, dated model IDs, module eligibility, pre-order risk distances and matching volatility measures. Keep the accounts separate until scoring each paired component. Inspect the E2 omissions and E1 module windows. Report the uncapped subtotal and any stage ceiling separately.
 - Preserve all verified details when no total is allowed. Use the original tag for old results. Keep the project synthetic engine distinct from external execution verification.
+
+Check review_plan batches, selection replays, deployed training samples, inverse and rotation runs, observed volatility, extreme coverage, recent windows and platform costs. Distinguish numeric ceilings from grade limits. See skill/references/review.en.md.

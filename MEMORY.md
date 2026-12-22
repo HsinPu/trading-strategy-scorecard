@@ -1,5 +1,7 @@
 # Maintenance notes
 
+- v4.3.0 distinguishes replay coverage from sample sufficiency. The 42/42 default example earns 749 after caps. Use --nested --dense to exercise the manual review branch and verify both CSV additions against full.json. See [acceptance](docs/acceptance-v4.3.md).
+
 - In v4.2.0 keep the fixed and walk accounts separate. Compare retention over matched signal dates and restart target counts at deployment. Use the weaker combined G2/G3 pair at every level. Keep G4 keys in a consistent order so CLI text matches the Python report across processes.
 - The v4.2.0 single-asset example has 134 fixed trades and 124 active trades, 38 required replays and a score of 922.674546385154. The two-asset fixture requires 70 replays. Validate both inline and split-file examples against [the release record](docs/acceptance-v4.2.md).
 

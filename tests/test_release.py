@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skill"
 DATA = SKILL / "templates"
 sys.path.insert(0,str(SKILL/"scripts"))
-from demo import generate
+from demo import generate, rerun
 from inputs import TABLES, VERSION, csv_rows, normalize
 from model import score
 from scorecard import render
@@ -43,19 +43,20 @@ class ReleaseTests(unittest.TestCase):
             m[name] = csv_rows(name, DATA/(name+"-example.csv"))
         self.assertEqual(normalize(m),normalize(expected))
         r = score(m)
-        self.assertEqual(r["resilience"]["total_complete"],19)
-        self.assertIn("Passed",render(r).splitlines()[1])
-        self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(38,38))
-        self.assertIn("922.67/1000",render(r).splitlines()[1])
+        self.assertEqual(r["resilience"]["total_complete"],21)
+        self.assertIn("Failed review gate",render(r).splitlines()[1])
+        self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(42,42))
+        self.assertIn("749.00/1000",render(r).splitlines()[1])
 
     def test_portfolio_and_reference_points(self):
         r=score(generate(("txf","crypto_spot")))
         self.assertEqual(r["status"],"scored")
-        self.assertEqual((r["resilience"]["total_required"],r["resilience"]["total_complete"]),(35,35))
-        self.assertAlmostEqual(r["total"],933.9535936321971)
-        self.assertEqual(len(r["execution"]["margins"]),36)
-        self.assertEqual(len(r["walk_execution"]["margins"]),36)
-        self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(70,70))
+        self.assertEqual((r["resilience"]["total_required"],r["resilience"]["total_complete"]),(37,37))
+        self.assertEqual(r["total"],749)
+        self.assertAlmostEqual(r["summary"]["uncapped_score"],933.9535936321971)
+        self.assertEqual(len(r["execution"]["margins"]),38)
+        self.assertEqual(len(r["walk_execution"]["margins"]),38)
+        self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(74,74))
         self.assertEqual(r["resilience"]["coverage"]["X1"]["targets"],[2,4,6,8,10])
 
     def test_guides_and_references(self):
@@ -64,7 +65,7 @@ class ReleaseTests(unittest.TestCase):
         archive={"docs/references/"+p.name for p in (ROOT/"docs/references").iterdir() if p.is_file()}
         self.assertEqual(len(archive),16)
         for guide in guides:
-            self.assertEqual(len(re.findall(r"^### [1-7] · ",guide,re.M)),7)
+            self.assertEqual(len(re.findall(r"^### [1-8] · ",guide,re.M)),8)
             links=re.findall(r"\]\(([^)]+)\)",guide)
             self.assertEqual({x for x in links if x.startswith("docs/references/")},archive)
             self.assertEqual(len({x for x in links if "taifex.com.tw/" in x}),2)
@@ -78,8 +79,10 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(re.findall(pattern,guides[0],re.M),re.findall(pattern,guides[1],re.M))
 
     def test_feedback_and_compound_veto_in_text(self):
-        m = generate()
-        m["selection_audit"].update(rounds=5,walk_reused=True,stress_reused=True)
+        m = generate(nested=True,dense=True)
+        m["selection_audit"].update(rounds=3,walk_reused=True,stress_reused=True)
+        m["review_plan"]["batches"]=[dict(trials=1,source=str(i)) for i in range(3)]
+        rerun(m)
         item = next(t for t in m["challenges"] if t["kind"]=="compound")
         item.update(shortfall=True,first_shortfall_at=item["path"][4][0])
         result = score(m)

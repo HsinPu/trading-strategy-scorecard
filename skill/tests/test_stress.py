@@ -103,7 +103,7 @@ class ResilienceTests(unittest.TestCase):
         r=score(m)
         self.assertEqual(r["status"],"scored")
         self.assertEqual(sum(t["kind"]=="target" for t in r["resilience"]["runs"]),15)
-        self.assertEqual(r["resilience"]["required"],22)
+        self.assertEqual(r["resilience"]["required"],24)
         m["scenarios"].pop(6)
         self.assertEqual(score(m)["status"],"incomplete")
 
@@ -122,6 +122,6 @@ class ResilienceTests(unittest.TestCase):
         m=generate()
         m["extra"]=[dict(kind="gap",level=2,run_id="gap-b",symbols=["X0"])]
         rerun(m)
-        self.assertEqual(score(m)["resilience"]["required"],13)
+        self.assertEqual(score(m)["resilience"]["required"],15)
         m["scenarios"].pop()
         self.assertIn("gap-b",score(m)["missing"])
