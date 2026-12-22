@@ -1,4 +1,4 @@
-# Trading Strategy Scorecard v4.3.0
+# Trading Strategy Scorecard v4.4.0
 
 Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/scorecard.md) for Codex, Hermes, Claude Code, Gemini CLI, Copilot, Cursor and Aider. Run from skill/ or prefix scripts and templates with skill/ from this root.
 
@@ -14,3 +14,5 @@ Use [SKILL.md](skill/SKILL.md) and the [scoring contract](skill/references/score
 - Preserve all verified details when no total is allowed. Use the original tag for old results. Keep the project synthetic engine distinct from external execution verification.
 
 Check review_plan batches, selection replays, deployed training samples, inverse and rotation runs, observed volatility, extreme coverage, recent windows and platform costs. Distinguish numeric ceilings from grade limits. See skill/references/review.en.md.
+
+Report the item subtotal, time and volatility deductions, adjusted score, active ceiling and official score separately. Only compare eligible bundles with matching comparison keys. Research rank cannot override the review gate. See skill/references/transfer.md.

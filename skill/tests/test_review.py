@@ -39,20 +39,24 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(r["status"],"scored")
             self.assertEqual(r["summary"]["live_decision"],"manual_review")
             self.assertEqual(r["summary"]["score_caps"],{})
-            self.assertGreater(r["total"],900)
+            self.assertGreater(r["summary"]["uncapped_score"],900)
+            self.assertGreater(r["total"],850)
             self.assertEqual(r["review"]["costs"]["state"],"platform")
         m=self.m
         m["stages"]=[]
         r=score(m)
-        self.assertEqual((r["total"],r["grade"],r["summary"]["scope"]),(799,"B","research_only"))
+        self.assertEqual((r["summary"]["ceiling"],r["grade"],r["summary"]["scope"]),(799,"B","research_only"))
         self.assertGreater(r["summary"]["uncapped_score"],r["total"])
-        self.assertEqual(r["summary"]["score_percent"],79.9)
+        self.assertEqual(r["summary"]["score_percent"],r["total"]/10)
+        self.assertLess(r["total"],799)
 
     def test_independent_holdout_numeric_gate_and_overlap(self):
         m=self.m
         m["stages"][0]["stage_id"]="untouched"
         r=score(m)
-        self.assertEqual((r["total"],r["grade"]),(899,"A−"))
+        self.assertEqual((r["summary"]["ceiling"],r["grade"]),(899,"B+"))
+        self.assertIn("A−",r["summary"]["caps"].values())
+        self.assertLess(r["total"],850)
         self.assertNotEqual(r["summary"]["live_decision"],"manual_review")
         m["review_plan"].update(mode="reconstruction",training=dict(min_trades=16,min_pf=1.1,min_expectancy=0),
                                  used_through=m["stages"][0]["start"])
@@ -71,7 +75,8 @@ class ReviewTests(unittest.TestCase):
             f["candidates"]=[]
         r=score(rerun(m))
         self.assertEqual(r["summary"]["capped_by"],["selection exposure"])
-        self.assertEqual(r["total"],679)
+        self.assertEqual(r["summary"]["ceiling"],679)
+        self.assertLessEqual(r["total"],679)
         self.assertEqual(r["review"]["selection"],dict(size=70,history=25,stress=25,ceiling=679))
         self.assertEqual(r["scores"]["D2"]+r["scores"]["D5"]+r["scores"]["E2"],0)
         self.assertFalse(r["review"]["training"]["full_selection"])
@@ -169,7 +174,8 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(r["review"]["training"]["failed"],[["0","entry"]])
         self.assertEqual(r["review"]["training"]["qualifying_windows"],2/3)
         self.assertAlmostEqual(r["items"]["D3"]["raw"]["factor"],2/3)
-        self.assertEqual(r["total"],749)
+        self.assertEqual(r["summary"]["ceiling"],749)
+        self.assertLessEqual(r["total"],749)
         del item["shared"]
         self.assertIsNone(score(m)["total"])
 
@@ -177,13 +183,14 @@ class ReviewTests(unittest.TestCase):
         m=aggregate(self.m)
         r=score(m)
         self.assertEqual(r["review"]["costs"]["state"],"aggregate")
-        self.assertEqual((r["total"],r["scores"]["F6"]),(849,0))
+        self.assertEqual((r["summary"]["ceiling"],r["scores"]["F6"]),(849,0))
         p=m["platform_costs"][0]
         p["pnl"]-=p["trades"]
         r=score(m)
         self.assertEqual(r["review"]["costs"]["state"],"mismatch")
         self.assertEqual(r["review"]["costs"]["rows"][0]["implied_per_unit"],2)
-        self.assertEqual(r["total"],749)
+        self.assertEqual(r["summary"]["ceiling"],749)
+        self.assertLessEqual(r["total"],749)
         p["trades"]+=1
         self.assertIsNone(score(m)["review"]["costs"]["rows"][0]["implied_per_unit"])
         p["start"]=m["equity"][5]["date"]
@@ -199,11 +206,13 @@ class ReviewTests(unittest.TestCase):
         m["cost_spec"]["alignment"]["volume"][1]="counts instead of units"
         r=score(rerun(m))
         self.assertEqual(r["review"]["costs"]["alignment_differences"],["volume"])
-        self.assertEqual(r["total"],749)
+        self.assertEqual(r["summary"]["ceiling"],749)
+        self.assertLessEqual(r["total"],749)
         m["cost_spec"].update(basis="assumed",alignment={})
         m["platform_costs"]=[]
         r=score(rerun(m))
-        self.assertEqual(r["total"],849)
+        self.assertEqual(r["summary"]["ceiling"],849)
+        self.assertLessEqual(r["total"],849)
         self.assertEqual(r["scores"]["F6"],0)
 
     def test_partial_cost_evidence_never_earns_native_credit(self):
@@ -280,7 +289,8 @@ class ReviewTests(unittest.TestCase):
             r=score(m)
             key="fixed rolling failure "+("30/50" if both else "30")
             self.assertEqual(r["summary"]["score_caps"][key],expected)
-            self.assertEqual(r["total"],expected)
+            self.assertEqual(r["summary"]["ceiling"],expected)
+            self.assertLessEqual(r["total"],expected)
 
     def test_counterfactual_is_prefix_stable_and_preserves_prices(self):
         bars=normalize(self.m)["bars"]
@@ -337,18 +347,21 @@ class ReviewTests(unittest.TestCase):
         m["assets"][0]["entry_ceiling"]=1
         r=score(rerun(m))
         self.assertIn("target-5-0",r["review"]["stress"]["fixed"]["restricted"])
-        self.assertEqual(r["total"],749)
+        self.assertEqual(r["summary"]["ceiling"],749)
+        self.assertLessEqual(r["total"],749)
         m=copy.deepcopy(self.full)
         inv=next(t for t in m["scenarios"] if t["kind"]=="inverse")
         inv["fills"][-1][2]-=sum(x[2] for x in inv["fills"])+1
         inv["path"][-1][1]=m["capital"]-1
         r=score(m)
         self.assertEqual(r["review"]["stress"]["fixed"]["weak"],["path-inverse"])
-        self.assertEqual(r["total"],799)
+        self.assertEqual(r["summary"]["ceiling"],799)
+        self.assertLessEqual(r["total"],799)
         inv.update(fills=[],path=[[inv["path"][i][0],m["capital"]] for i in (0,-1)])
         r=score(m)
         self.assertEqual(r["status"],"scored")
-        self.assertEqual(r["total"],749)
+        self.assertEqual(r["summary"]["ceiling"],749)
+        self.assertLessEqual(r["total"],749)
         inv.update(shortfall=True,first_shortfall_at=inv["path"][0][0])
         r=score(m)
         self.assertEqual((r["status"],r["total"],r["grade"]),("veto",None,None))

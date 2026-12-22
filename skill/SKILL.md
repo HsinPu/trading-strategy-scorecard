@@ -1,13 +1,13 @@
 ---
 name: trading-strategy-scorecard
-description: "按逐窗前推與定稿雙帳評分跨商品策略，核實逐年選案、實際模組樣本、平台成本與獨立性。檢查反向與交替路徑、真實高波動、極端交易覆蓋及近 30／50 筆退化。依正式分數、風險與執行證據評定人工審查資格。"
+description: "按逐窗前推與定稿雙帳評分跨商品策略，核實逐年選案、實際模組樣本、平台成本與獨立性。分開計算跨期衰退、波動狀態與獨立研究排名。檢查反向與交替路徑、真實高波動、極端交易覆蓋及近 30／50 筆退化。依正式分數、風險與執行證據評定人工審查資格。"
 license: MIT
 metadata:
-  version: "4.3.0"
+  version: "4.4.0"
   author: "HsinPu, Hermes Agent"
 ---
 
-# Trading Strategy Scorecard v4.3.0
+# Trading Strategy Scorecard v4.4.0
 
 Use Python 3.10+ from this directory. Read the [scoring contract and input tables](references/scorecard.md) and [replay protocol](references/resilience.en.md) or [繁體中文](references/resilience.md). Read the [paired-account rules](references/walkforward.md) and [eight v4.3 checks](references/review.en.md) or [新版八項規則](references/review.md) before registering any plan. Preserve original evidence.
 

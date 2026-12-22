@@ -1,19 +1,19 @@
-# Trading Strategy Scorecard v4.3.0
+# Trading Strategy Scorecard v4.4.0
 
-[繁體中文](README.zh-TW.md) · [Skill](skill/SKILL.md) · [Changelog](CHANGELOG.md) · [Acceptance](docs/acceptance-v4.3.md)
+[繁體中文](README.zh-TW.md) · [Installable skill](skill/SKILL.md) · [Changelog](CHANGELOG.md) · [Release checks](docs/acceptance-v4.4.md)
 
 ## Evaluation summary · synthetic examples
 
-| Review gate | Official /1,000 | /100 | Final grade | Eligible for manual review | Example |
+| Review gate | Official /1,000 | /100 | Final grade | Manual review | Study |
 |---|---:|---:|---|---|---|
-| Failed | 749.00 | 74.900 | B− | No | [Default](skill/templates/metrics-example.json) |
-| Passed | 930.23 | 93.023 | A | Yes | Nested selection with dense trades |
+| Failed | 719.47 | 71.947 | B− | No | [Default](skill/templates/metrics-example.json) |
+| Passed | 880.23 | 88.023 | A− | Eligible | Dense nested selection |
 
-**Why does the first example lose 173.67 points?** Both accounts returned all 42 required runs between them. In a two-bar delay test they closed just 26 and 24 trades, below the 30 required on each. The 922.67 subtotal therefore hits a 749 ceiling. Both examples have confidence of 100/100. Confidence measures evidence completeness separately from performance. The second fixture uses different synthetic trades. Neither example authorizes trading or estimates the probability of profit.
+The default study earns **922.67 before adjustments**. Its stress evidence limits the official score even with all 42 receipts present. The second study clears human review. Both have confidence of 100/100. These fixtures demonstrate different evidence profiles and cannot be ranked against each other. Passing the gate does not authorize trading.
 
-Use this open scoring workflow for one instrument or a shared portfolio. It assesses a fixed model alongside a walk-forward account using the same market history. Bring your own backtest engine and transaction records.
+Bring your own engine, price history and transaction records. The scorecard compares a fixed model with a walk-forward account for one instrument or a shared portfolio. Read the verdict first, trace deductions and ceilings, then inspect how the strategy performed across time and volatility conditions.
 
-[Run the example](#quickstart) · [Eight changes](#changes) · [Inputs](#inputs) · [Stress paths](#paths) · [Scoring](#points) · [Decisions](#decisions) · [Migration](#migration) · [Sources](#sources)
+[Run the example](#quickstart) · [Four changes](#changes) · [Eight checks](#checks) · [Inputs](#inputs) · [Stress paths](#paths) · [Scoring](#points) · [Decisions](#decisions) · [Migration](#migration) · [Sources](#sources)
 
 <a id="quickstart"></a>
 
@@ -35,15 +35,68 @@ Run the same nested study as CSV tables. Each supplied table replaces the entire
 python -B -X utf8 skill/scripts/scorecard.py sample/settings.json --assets sample/assets.csv --bars sample/bars.csv --equity sample/equity.csv --trades sample/trades.csv --walk sample/walk.csv --stress sample/stress.csv --candidates sample/candidates.csv --stages sample/stages.csv --execution sample/execution.csv --scenarios sample/scenarios.csv --perturbations sample/perturbations.csv --challenges sample/challenges.csv --platform-costs sample/platform_costs.csv --selection-replays sample/selection_replays.csv --json
 ```
 
+Use a fresh sample directory. To check the batch guard, mix the two incompatible studies below. Expect an empty ranking. Repeat a single bundle to test ties.
+
+```powershell
+python -B -X utf8 skill/scripts/scorecard.py skill/templates/metrics-example.json sample/full.json --json
+python -B -X utf8 skill/scripts/scorecard.py sample/full.json sample/full.json --json
+```
+
 <a id="changes"></a>
 
-## 2. Eight changes in v4.3.0
+## 2. Four changes in v4.4.0
+
+The [calculation guide](skill/references/transfer.md) and [implementation](skill/scripts/transfer.py) use only the walk-forward ledger for the two new deductions and the research index. These are project policies. They have no calibrated interpretation as a probability of future profit.
+
+### 1 | Keep differences near the ceiling
+
+Previously, a 760 and a 900 subtotal could both end up at 749. The new calculation keeps the same upper bound and preserves their order **when they share a ceiling and the deductions are equal**. A veto or incomplete evidence still withholds the score and grade.
+
+- Start with the unrounded sum of the 33 items, `S = summary.uncapped_score`. Subtract the time and volatility deductions below. Floor the result at zero to obtain `A = summary.adjusted_score`.
+- Let `C = summary.ceiling` be the lowest applicable limit, defaulting to 1,000. The transition starts at `H = 0.9 × C`.
+- At or below H the official score equals A. Above H, use `H + (A − H) × (C − H) / (1000 − H)`. This straight line joins (H, H) and (1000, C). With no restriction the score stays at A.
+- Divide the official score by ten for the percentage scale. Grade before display rounding, then apply grade limits. `summary.capped_by` lists the limits that caused compression even if the final score falls below C.
+
+**Default example.** Subtract 1.1733 and 50 from 922.6745 to get 871.5013 using full precision. A two-bar delay leaves 26 fixed and 24 walk-forward trades, below the minimum of 30. The ceiling is 749 and H is 674.1. The official result is **719.47**, grade B−. Both accounts returned all required receipts. The low trade count still limits the evidence.
+
+### 2 | Measure deterioration over time
+
+For each closed walk-forward trade compute `R = net P&L / initial monetary risk`. Sort by exit time and then trade ID. Put the first floor(n/2) trades in the early group and the remainder in the late group. For 101 trades this gives 50 and 51. No test-period return enters this calculation.
+
+| Measure | Calculation | Deduction formula |
+|---|---|---:|
+| Persistence P | Late mean R divided by early mean R | 25 × (1 − P) |
+| Window consistency W | Fraction of all registered windows with positive mean R. Empty or flat windows earn no credit. | 25 × (1 − W) |
+
+Clip retention ratios to [0,1]. A nonpositive reference or missing group earns zero retention. A stronger second half earns no bonus. If mean R drops from 0.40 to 0.20 and three of four windows are profitable, the deduction is `12.5 + 6.25 = 18.75`. Inspect `review.transfer.folds`, `early_r`, `late_r` and `time_loss`. This check measures changes within development. Keep untouched validation separate.
+
+### 3 | Check performance when volatility changes
+
+For each symbol and session clock separately, measure completed-session relative range as `(high − low) / open`. At the signal, exclude the entire active session. Compare the median of the last five completed ranges with the median of the preceding sixty. A strict increase means expansion. Equal or lower means contraction. The rule uses relative ranges so a change of price scale alone does not change the classification.
+
+Pool classified trades after assigning the state for each instrument. Trades without 65 prior sessions remain in the overall mean and appear under `unclassified`. For each state, compute `credit = clipped(state mean R / overall mean R) × min(1, count / 20)`. Apply `state_loss = 50 × (1 − lower credit)`. The weaker state matters even if the other state generated most of the profit.
+
+**Example.** With overall mean 0.30R, a 10-trade group averaging 0.15R gets 0.5 × 0.5 = 0.25 credit. If the other group has full credit the deduction is 37.5. An absent group costs all 50 points. This can reflect sparse coverage even in profitable studies. Inspect `review.transfer.regimes` alongside `review.real_high` and the synthetic stresses. They answer different questions.
+
+### 4 | Rank comparable studies independently
+
+In a batch, the CLI returns `research_ranking` only when **every** bundle is scored, uses the current version and schema, shares the 1,000-point denominator and has the same `comparison_key`. Any incompatible or withheld result produces an empty list. Inspect `comparisons` for reasons. A single report exposes `review.transfer.research_index`.
+
+1. Remove up to three largest **positive** R contributions from the sum. Divide by the original trade count. Keep all losses.
+2. Compute downside RMS on the original trades as `sqrt(mean(min(R, 0)²))`. Use a denominator of at least 0.1.
+3. Divide the first result by that denominator. Sort descending. Equal values share rank, so two first places are followed by third place. The index can be negative.
+
+For R values `[3, 2, 1, 0.5, −1]`, the adjusted mean is −0.1 and downside RMS is about 0.447. The index is about −0.224 despite positive raw profit. Ranking never changes points, grade or review eligibility. Freeze the selection rule before comparing later returns. Shared entries and previously inspected periods limit what a historical comparison can establish.
+
+<a id="checks"></a>
+
+## Eight evidence checks behind the score
 
 These [research rules](skill/references/review.en.md) affect different decisions. A missing receipt can withhold a score. A completed run with too few trades can earn zero locally and impose a ceiling. When multiple ceilings apply, take the lowest. For example, 10,000 historical trials, two rounds and reuse of walk and stress results give `799 − 40 − 25 − 25 = 709` before other limits.
 
 ### 1 · Validation and the official total
 
-A veto takes priority over missing evidence. Withhold the official score and grade in either case. Otherwise take the minimum of the unrounded subtotal and every applicable numerical ceiling. Divide that result by ten for the percentage score. Grade it and apply the tightest grade restriction. Show confidence separately.
+A veto takes priority over missing evidence. Withhold the official score and grade in either case. Otherwise apply [transfer deductions and compression](skill/references/transfer.md) using the lowest applicable ceiling. Divide that result by ten for the percentage score. Grade it and apply the tightest grade restriction. Show confidence separately.
 
 | Eligible evidence | Ceiling | Grade limit |
 |---|---:|---|
@@ -114,7 +167,7 @@ Mismatches limit the result to 749 and B−. Infer equivalent total cost per uni
 
 <a id="inputs"></a>
 
-## 3. Assemble two ledgers
+## 3. Record what each model knew
 
 Start with the [blank schema](skill/templates/metrics-template.json). Freeze rules, instrument universe, cost model and selection history before evaluation. Use UTC timestamps and reconcile daily equity with completed trades. Preserve signal, order, entry and exit times, `stop_distance`, initial risk, units, gross P&L, fees and slippage. Never fill unknowns from the demo.
 
@@ -142,7 +195,7 @@ The fixed account replays the final model over history. The [walk-forward accoun
 | F · Execution | 100 | F1 capital 20 · F2 market risk 20 · F3 delays 20 · F4 exposure 10 · F5 data and outages 10 · F6 native platform 10 · F7 paper trading 10 |
 | G · Risk control | 200 | G1 planned and realized risk 40 · G2 profit retention under volatility 50 · G3 drawdown tolerance 60 · G4 gap and execution stresses 30 · G5 risk drift and volatility scaling 20 |
 
-The [17 curves](skill/scripts/anchors.py) interpolate linearly between anchors and hold the endpoint outside the range. Sum the 33 items at full precision, apply any numeric cap, then divide the official total by ten for the percentage scale. The eight changes above act on these underlying rules.
+The [17 scoring curves](skill/scripts/anchors.py) interpolate between anchors and use the endpoint beyond the range. Keep the 33 items at full precision. Apply the two deductions and the ceiling formula in [section 2](#changes) before grading.
 
 - **D2 and D5.** Record `selection_audit.rounds`, `trials`, `walk_reused`, `stress_reused` and `source`. Count all trials for the Deflated Sharpe Ratio (DSR) and distinct return paths for the Probability of Backtest Overfitting (PBO). Deduct 25% of each item's initial points once for two or more rounds or walk reuse and a further 25% for stress reuse. Two deductions retain half. Raw statistics remain visible.
 - **D4 and E3.** D4 removes up to three largest winners from walk net B and awards `30 × clip(remaining net / B / 0.8)`. E3 compares each parameter result with its unchanged parent on identical prices. The worst absolute percentage deviation receives full credit through 10%, half at 30% and zero from 60%. A nonpositive or undersampled pair zeros its component. Use the [specific sample rules](skill/references/resilience.en.md) for extreme variants.
@@ -176,7 +229,9 @@ Read `summary.uncapped_score` alongside `summary.score_caps`. The binding limits
 
 <a id="migration"></a>
 
-## 7. Migrate historical studies
+## 7. Rebuild a v4.3.0 study
+
+Use the [v4.3.0 tag](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.3.0) and [prior release checks](docs/acceptance-v4.3.md) to reproduce old reports. For v4.4.0, freeze the same parameters and rebuild the plan because the version enters its identifier. Verify prices, both order journals and all 33 item scores before attributing a change to the new rules. Compare rankings on the same later sample. Keep development and later returns in separate files.
 
 Rebuild the plans, selection evidence, platform reconciliation and engine receipts. Changing the version string alone will fail validation. Compare only scored studies with matching versions, denominators and `comparison_key`. Keep [v4.2.0](https://github.com/HsinPu/trading-strategy-scorecard/tree/v4.2.0) with its [acceptance record](docs/acceptance-v4.2.md).
 

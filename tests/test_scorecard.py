@@ -39,7 +39,7 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout),direct)
         self.assertEqual(cli(self.path).stdout.strip(),render(direct))
         self.assertEqual(direct["summary"]["live_decision"],"insufficient_evidence")
-        self.assertEqual(direct["total"],749)
+        self.assertAlmostEqual(direct["total"],719.4677645378221)
         self.assertAlmostEqual(direct["summary"]["uncapped_score"],922.674546385154)
         self.assertEqual(len(direct["baseline"]["selection"]["trial_sharpes_daily"]),3)
         self.assertEqual(direct["baseline"]["selection"]["paths"],2)
@@ -58,8 +58,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(out["challenges"][0]["parent_id"], "baseline")
 
     def test_legacy_invalid(self):
-        for content in ('{"version":"3.4.0"}','{"version":"4.0.0"}','{"version":"4.1.0"}','{"version":"4.2.0"}','{"version":"4.3.0","version":"4.3.0"}',
-                        '{"version":"4.3.0","capital":NaN}','{"version":"4.3.0","rules_clear":1}'):
+        for content in ('{"version":"3.4.0"}','{"version":"4.0.0"}','{"version":"4.1.0"}','{"version":"4.2.0"}','{"version":"4.3.0"}','{"version":"4.4.0","version":"4.4.0"}',
+                        '{"version":"4.4.0","capital":NaN}','{"version":"4.4.0","rules_clear":1}'):
             self.path.write_text(content,encoding="utf8")
             r=cli(self.path,"--json")
             self.assertEqual((r.returncode,json.loads(r.stderr)["status"]),(2,"invalid"))

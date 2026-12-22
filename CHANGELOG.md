@@ -1,5 +1,10 @@
 # Changelog · 版本紀錄
 
+## v4.4.0
+
+- [Four changes](README.md#changes) preserve score differences near ceilings, measure walk-forward decay, test expansion and contraction, and rank comparable studies separately. Rebuild both account plans. See [acceptance](docs/acceptance-v4.4.md).
+- [四項改動](README.zh-TW.md#changes)保留上限附近的分差、衡量前推衰退、檢查波動擴張與收斂，並提供獨立研究排名。原有 33 項配分不變，須重建雙帳計畫。
+
 ## v4.3.0
 
 - [Eight evidence checks](skill/references/review.en.md) cover validation ceilings, search reuse, nested selection, deployed samples, market direction and volatility, stress coverage, recent outcomes and platform costs. Regenerate both ledgers and plans. The 33 weights are unchanged.

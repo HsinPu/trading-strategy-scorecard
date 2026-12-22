@@ -127,7 +127,8 @@ class ForwardTests(unittest.TestCase):
             self.assertTrue(r["baseline"]["stages"][stage["stage_id"]]["eligible"])
             self.assertIn(cap,r["summary"]["score_caps"].values())
             self.assertEqual(r["summary"]["score_caps"]["fixed rolling failure 30/50"],749)
-            self.assertEqual(r["total"],min(749,cap,r["summary"]["uncapped_score"]))
+            self.assertEqual(r["summary"]["ceiling"],min(749,cap))
+            self.assertLessEqual(r["total"],min(749,cap,r["summary"]["adjusted_score"]))
             self.assertNotEqual(r["summary"]["live_decision"],"manual_review")
 
 

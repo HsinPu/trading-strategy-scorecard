@@ -46,18 +46,31 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(r["resilience"]["total_complete"],21)
         self.assertIn("Failed review gate",render(r).splitlines()[1])
         self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(42,42))
-        self.assertIn("749.00/1000",render(r).splitlines()[1])
+        self.assertIn("719.47/1000",render(r).splitlines()[1])
 
     def test_portfolio_and_reference_points(self):
         r=score(generate(("txf","crypto_spot")))
         self.assertEqual(r["status"],"scored")
         self.assertEqual((r["resilience"]["total_required"],r["resilience"]["total_complete"]),(37,37))
-        self.assertEqual(r["total"],749)
+        self.assertEqual(r["summary"]["ceiling"],749)
+        self.assertAlmostEqual(r["total"],722.0552823117334)
         self.assertAlmostEqual(r["summary"]["uncapped_score"],933.9535936321971)
         self.assertEqual(len(r["execution"]["margins"]),38)
         self.assertEqual(len(r["walk_execution"]["margins"]),38)
         self.assertEqual((r["dual"]["total_complete"],r["dual"]["total_required"]),(74,74))
         self.assertEqual(r["resilience"]["coverage"]["X1"]["targets"],[2,4,6,8,10])
+
+    def test_nested_and_default_transfer(self):
+        a=score(generate())
+        b=score(generate(nested=True,dense=True))
+        self.assertAlmostEqual(a["summary"]["adjusted_score"],871.5012611865981)
+        self.assertEqual(a["review"]["transfer"]["state_loss"],50)
+        self.assertEqual(a["summary"]["ceiling"],749)
+        self.assertAlmostEqual(b["total"],880.230247259289)
+        self.assertEqual((b["grade"],b["summary"]["live_decision"]),("A−","manual_review"))
+        from transfer import ranking
+        self.assertEqual(ranking([a,b]),[])
+        self.assertEqual([row["rank"] for row in ranking([b,b])],[1,1])
 
     def test_guides_and_references(self):
         import re
@@ -72,7 +85,8 @@ class ReleaseTests(unittest.TestCase):
             for link in links:
                 if "://" not in link and not link.startswith("#"):
                     self.assertTrue((ROOT/link.split("#")[0]).exists(),link)
-            for token in ("922.67","walk_plan_id","diagnostics.deterioration","799","849",
+            self.assertEqual(len(re.findall(r"^### [1-4] \| ",guide,re.M)),4)
+            for token in ("719.47","880.23","summary.adjusted_score","research_ranking","review.transfer","922.67","walk_plan_id","diagnostics.deterioration","799","849",
                           "stop_distance","dual.total_complete","summary.uncapped_score"):
                 self.assertIn(token,guide)
         for pattern in (r"^```powershell\n([\s\S]*?)\n```", r"\]\((https?://[^)]+)\)",r'<a id="([^"]+)">'):

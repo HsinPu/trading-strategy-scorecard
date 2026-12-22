@@ -8,6 +8,7 @@ from inputs import AUDIT, CONTEXT, VERSION, digest, normalize
 from margin import execution
 from replays import _manifest
 from review import policy
+from transfer import compressed, transfer
 from walkforward import walk_evidence, paired, stage_ceiling
 from resilience import LABELS, assess, clip
 
@@ -214,6 +215,7 @@ def _score_normalized(m, plan):
     f = execution(m, missing)
     g = assess(m,b,missing,veto,plan)
     wb,wf,wg,checks = walk_evidence(m,plan,missing,veto,notes)
+    walk_trades = checks.get("_normalized_trades")
     dual = paired(g,wg,checks)
     if wf:
         # The execution checklist is common. Leverage is recomputed on both accounts.
@@ -331,11 +333,15 @@ def _score_normalized(m, plan):
     point_caps = stage_ceiling(b["stages"])
     point_caps.update(review["point_caps"])
     caps.update(review["grade_caps"])
-    subtotal = None
+    subtotal = adjusted = ceiling = None
+    review["transfer"] = None
     total = raw_grade = final = percent = None
     if status == "scored":
         subtotal = math.fsum(scores.values())
-        total = min([subtotal,*point_caps.values()])
+        detail = review["transfer"] = transfer(walk_trades,m["bars"],m["walk_spec"]["windows"])
+        adjusted = max(0.,subtotal-detail["time_loss"]-detail["state_loss"])
+        ceiling = min(point_caps.values(),default=1000)
+        total = compressed(adjusted,ceiling)
         percent = total/10
         raw_grade = grade(total)
         final = max([raw_grade,*caps.values()], key=ORDER.index)
@@ -354,8 +360,8 @@ def _score_normalized(m, plan):
     if g["limit_verified"] is False:
         decision_code = "not_ready"
     summary = dict(scope="research_only" if b["phase"]=="historical" or not training["full_selection"] else b["phase"],
-                   capped_by=[k for k,v in point_caps.items() if total is not None and total==v and total<subtotal],
-                   uncapped_score=subtotal,score_caps=point_caps,overall_score=total,max_score=1000,score_percent=percent,raw_grade=raw_grade,
+                   capped_by=[k for k,v in point_caps.items() if total is not None and ceiling==v and total<adjusted],
+                   uncapped_score=subtotal,adjusted_score=adjusted,ceiling=ceiling,score_caps=point_caps,overall_score=total,max_score=1000,score_percent=percent,raw_grade=raw_grade,
                    quality_grade=final,caps=caps,confidence=confidence,validation=b["phase"],
                    execution=f["state"],resilience=layers["G"],live_decision=decision_code,
                    review_reasons=list(dict.fromkeys(reasons+veto+missing)))

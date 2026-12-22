@@ -1,5 +1,7 @@
 # Maintenance notes
 
+- v4.4.0 keeps the 33-item subtotal. The default synthetic study has a 749 ceiling and earns 719.47. The nested dense control earns 880.23. Verify the batch rank separately from review eligibility. See [release checks](docs/acceptance-v4.4.md).
+
 - v4.3.0 distinguishes replay coverage from sample sufficiency. The 42/42 default example earns 749 after caps. Use --nested --dense to exercise the manual review branch and verify both CSV additions against full.json. See [acceptance](docs/acceptance-v4.3.md).
 
 - In v4.2.0 keep the fixed and walk accounts separate. Compare retention over matched signal dates and restart target counts at deployment. Use the weaker combined G2/G3 pair at every level. Keep G4 keys in a consistent order so CLI text matches the Python report across processes.

@@ -8,6 +8,7 @@ from pathlib import Path
 from inputs import TABLES, VERSION, csv_rows, parse, require, validate
 from model import GRADES, LAYER_MAX, compare, score
 from replays import manifest
+from transfer import ranking
 
 
 def load(path, args):
@@ -55,6 +56,8 @@ def render(r):
              f"Confidence {s['confidence']}/100  Execution {s['execution']}"]
     lines.append(f"Scope {s['scope']}  Subtotal {s['uncapped_score']}  Score caps {s['score_caps']}")
     report=r["review"]
+    if report["transfer"]:
+        lines.append(f"Adjusted {s['adjusted_score']}  Ceiling {s['ceiling']}  Transfer {report['transfer']}")
     lines.append("Selection exposure  "+str(report["selection"]))
     lines.append("Selection replays  "+str(report["training"]))
     lines.append("Costs  "+str({k:v for k,v in report["costs"].items() if k!="rows"}))
@@ -124,10 +127,12 @@ def main(argv=None):
         results = [evaluate(path,args) for path in args.metrics]
         comparisons = [compare(results[0],r) for r in results[1:]]
         if args.json:
-            obj = results[0] if len(results)==1 else dict(results=results,comparisons=comparisons)
+            obj = results[0] if len(results)==1 else dict(results=results,comparisons=comparisons,research_ranking=ranking(results))
             print(json.dumps(obj,allow_nan=False))
         else:
             print("\n\n".join(map(render,results)))
+            if comparisons:
+                print("Research ranking (no change to review eligibility)",ranking(results))
             for row in comparisons:
                 print(row)
         return int(any(r["status"]!="scored" for r in results))

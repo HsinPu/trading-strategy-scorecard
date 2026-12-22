@@ -1,4 +1,4 @@
-# Replay protocol and risk scoring v4.3.0
+# Replay protocol and risk scoring v4.4.0
 
 Follow the [two-account contract](walkforward.md) first. Apply each rule below per account. Keep the price path and market ID identical. For the walk account, use walk_plan_id in every returned plan_id. Restart its target counter at the first eligible open on or after deployment. Warm-up observations never satisfy walk_directions. Return neither directions field. Combine E3 by component, G1 by minimum, G2/G3 as a pair per level and G4 per bucket. Multiply the smaller G5 by the weakest stop-scale factor. Check dual.total_complete against dual.total_required.
 

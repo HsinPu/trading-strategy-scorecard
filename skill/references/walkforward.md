@@ -1,4 +1,4 @@
-# Walk-forward contract · v4.3.0
+# Walk-forward contract · v4.4.0
 
 Register the design before evaluating performance. The scoring policy is common to all instruments. These thresholds express research preferences, not a probability of future gains. See [complete synthetic evidence](../templates/metrics-example.json) and [the generator](../scripts/demo.py).
 

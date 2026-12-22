@@ -1,6 +1,6 @@
-# 交易策略評分卡 v4.3.0
+# 交易策略評分卡 v4.4.0
 
-滿分 1,000。33 個細項先加總，正式分數再取小計及所有適用上限中的最低值。先讀[八項證據與計分規則](review.md)或 [English](review.en.md)。可信度、資格判定、評級上限和送審結論各自保留。所有示範數據均為合成。
+滿分 1,000。33 個細項先加總，再依[跨期、波動與排名規格](transfer.md)扣分並壓縮上限區間。先讀[八項證據與計分規則](review.md)或 [English](review.en.md)。可信度、資格判定、評級上限和送審結論各自保留。所有示範數據均為合成。
 
 ## 輸入順序
 
@@ -18,7 +18,7 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 
 | 類別 | 輸入及判定 |
 | --- | --- |
-| 版本 | version 為 4.3.0，schema_version 為 4，max_score 為 1000。策略與凍結參數用 strategy_id、params_id，帳戶用 account。source 指向可稽核資料。name 僅供顯示。 |
+| 版本 | version 為 4.4.0，schema_version 為 4，max_score 為 1000。策略與凍結參數用 strategy_id、params_id，帳戶用 account。source 指向可稽核資料。name 僅供顯示。 |
 | 範圍 | start、end 為含首尾 UTC 記帳日期 YYYY-MM-DD。timezone 保存來源時區，所有事件時間用帶偏移的 ISO 8601，轉 UTC 後配對。商品交易場次依 start 與 session 分組，跨午夜不切盤。 |
 | 金額 | currency 是整個資料包的共同幣別，金額須由來源端完成換匯。unit 是對帳容許的最小貨幣單位。capital 是正期初本金。benchmark_pp 是年化百分點。costs、sizing 填具體假設。 |
 | 稽核 | costs_included、lookahead_checked、has_oos、params_frozen、rules_clear、known_bias 由可查證事實確認。frozen_at 為版本凍結時間。validation 記錄聲明，實際階段由證據重算。warnings 列未解除問題。 |
@@ -45,7 +45,7 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 
 全期及各階段核對「期末含倉權益 − 期初含倉權益 − 淨入金」等於「已扣費平倉損益 ＋ 未平倉損益變動」。報告列實差、容許差及是否通過。全期對不上時先待補。跨界單保留金額及暴險，不進驗證期完整筆數。以 UTC 日曆日及同段有效交易同時達標判斷，獨立保留樣本 90 日 30 筆，前瞻 180 日 50 筆。已檢視的歷史前推仍歸歷史。
 
-## v4.3.0 雙帳評分
+## v4.4.0 雙帳評分
 
 以下是通用研究規則。門檻屬評分政策，無法推算未來獲利機率。以訓練及可交易時間確定分窗，不得按事後盈虧切分。欄位範例見[英文規格](walkforward.md)和[產生器](../scripts/demo.py)。
 
@@ -67,7 +67,7 @@ python -B -X utf8 scripts/scorecard.py sample/settings.json --assets sample/asse
 | 訓練覆蓋 | D3 的前推 SQN 曲線分乘兩帳最小的範圍內成交占比及各啟用模組中最低的訓練合格窗比率兩者中較小值。空模組取 0，覆蓋不足 100% 最高 B。 |
 | 停損與波動 | 兩帳依模組及商品各按事前波動、交易 ID 排序，首尾各取 floor(N/3) 筆。令 L、H 為兩組「停損距離 ÷ 波動」的中位數。G5 取兩帳風險漂移分較低者乘所有組最小的 min(L/H,H/L)。不足三筆或波動完全相同的組別取 0。 |
 | 進場模組 | E1 原正報酬窗占比曲線分乘最弱前推模組的獲利窗占比，空窗計未獲利。模組前推少於 30 筆、淨利非正或有定義的 PF 低於 1.10，該模組係數取 0。係數為 0 時最高 B。 |
-| 後續失效 | 已符合資格的獨立樣本外或前瞻期打平或虧損，總分最高 799、最高 B。仍獲利但 PF 低於 1.10，最高 849、最高 B+。揭露 summary.uncapped_score 和 score_caps，兩者取嚴。沒有達標的後續觀察不套數值上限，保留驗證階段限制。 |
+| 後續失效 | 已符合資格的獨立樣本外或前瞻期打平或虧損，總分最高 799、最高 B。仍獲利但 PF 低於 1.10，最高 849、最高 B+。揭露 summary.uncapped_score 、adjusted_score 和 score_caps，以最嚴上限壓縮。沒有達標的後續觀察不套數值上限，保留驗證階段限制。 |
 
 報告同列雙帳、前推分窗和模型、移除各窗後的效率、兩種保留率、每模組的筆數與費後成績、訓練範圍外成交、停損尺度及限制原因。重播以 dual.total_complete / dual.total_required 為準。舊報告保留原版本，版本或資料範圍不同的分數不可直接排名。
 

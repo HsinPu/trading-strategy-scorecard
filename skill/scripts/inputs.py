@@ -6,7 +6,7 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "4.3.0"
+VERSION = "4.4.0"
 AUDIT = "costs_included lookahead_checked has_oos params_frozen rules_clear known_bias".split()
 TABLES = {
     "equity": "date equity flow open_pnl",
@@ -131,7 +131,7 @@ def csv_rows(name, path):
 def validate(m):
     canonical(m)
     keys(m, KEYS, "settings")
-    require(m.get("version") == VERSION, "version: v4.3.0 evidence required. Replay older evidence with its original tag.")
+    require(m.get("version") == VERSION, "version: v4.4.0 evidence required. Replay older evidence with its original tag.")
     require(m.get("schema_version", 4) == 4 and m.get("max_score", 1000) == 1000, "v4 schema/denominator")
     for k in AUDIT + ["portfolio", "base_shortfall", "fitted"]:
         if m.get(k) is not None:

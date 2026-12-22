@@ -112,7 +112,7 @@ class PolicyTests(unittest.TestCase):
                              {"forward nonpositive":"B"})
 
     def test_partial_a3_no_score(self):
-        r=score(dict(version="4.3.0",profit_factor=1.36))
+        r=score(dict(version="4.4.0",profit_factor=1.36))
         self.assertEqual(r["status"],"incomplete")
         self.assertEqual(r["baseline"]["profit_factor"],1.36)
         self.assertIsNone(r["scores"]["A3"])  # A3 needs walk trades.

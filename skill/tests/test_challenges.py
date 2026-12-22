@@ -36,7 +36,7 @@ class ChallengeTests(unittest.TestCase):
     def test_matrix_and_market_identity(self):
         m = self.m
         plan = manifest(m, True)
-        self.assertEqual(VERSION, "4.3.0")
+        self.assertEqual(VERSION, "4.4.0")
         self.assertEqual((len(plan["tasks"]),len(plan["challenges"])), (14,7))
         parents = {t["run_id"]:t["market_id"] for t in plan["tasks"]}
         parents["baseline"] = parents["execution"]

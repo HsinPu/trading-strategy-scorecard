@@ -40,7 +40,8 @@ class PublicInputs(unittest.TestCase):
                               for r in csv_rows("scenarios",folder/(stem+".csv"))]
         self.assertEqual(score(example),reference)
         self.assertEqual(parse(run_cli(ex,"--json")),reference)
-        self.assertEqual(reference["summary"]["overall_score"],749)
+        self.assertEqual(reference["summary"]["ceiling"],749)
+        self.assertAlmostEqual(reference["summary"]["overall_score"],719.4677645378221)
         self.assertEqual(reference["summary"]["live_decision"],"insufficient_evidence")
         self.assertIn("Combined coverage 42/42",run_cli(ex))
 

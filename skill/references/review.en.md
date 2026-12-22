@@ -1,4 +1,4 @@
-# Eight evidence checks in v4.3.0
+# Eight evidence checks in v4.4.0
 
 [繁體中文](review.md) · [Paired accounts](walkforward.md) · [Replay protocol](resilience.en.md) · [Synthetic adapter](../scripts/demo.py)
 
@@ -6,7 +6,7 @@ Apply the same policy to individual instruments and portfolios. Keep the 33 item
 
 ## 1 Validation and the official total
 
-A veto takes priority over missing evidence. Withhold the official score and grade in either case. Otherwise take the minimum of the unrounded subtotal and every applicable numerical ceiling. Divide that result by ten for the percentage score. Grade it and apply the tightest grade restriction. Show confidence separately.
+A veto takes priority over missing evidence. Withhold the official score and grade in either case. Otherwise apply [transfer deductions and compression](transfer.md) using the lowest applicable ceiling. Divide that result by ten for the percentage score. Grade it and apply the tightest grade restriction. Show confidence separately.
 
 | Eligible evidence | Ceiling | Grade limit |
 |---|---:|---|
